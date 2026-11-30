@@ -16334,7 +16334,10 @@ function renderMediosPago(){
         <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--surf);border:1px solid var(--b);border-radius:var(--r);margin-bottom:6px;opacity:${m.activo?1:.5}">
           <div style="flex:1;min-width:0">
             <div style="font-weight:600;font-size:13px">${esc(m.nombre)}</div>
-            <div style="font-size:11px;color:var(--tx3)">${m.banco?esc(m.banco)+" · ":""}${esc(m.sociedad||"Ambas")}${m.detalle?" · "+esc(m.detalle):""}${(()=>{const c=m.cuenta_contable_id&&planCuentas.find(x=>x.id===m.cuenta_contable_id);return c?` · <span style="font-family:monospace;background:var(--surf2);padding:1px 5px;border-radius:4px">${esc(c.codigo)}</span>`:' · <span style="color:var(--re);font-size:10px">sin cuenta contable</span>';})()}</div>
+            <div style="font-size:11px;color:var(--tx3)">${m.banco?esc(m.banco)+" · ":""}${esc(m.sociedad||"Ambas")}${m.detalle?" · "+esc(m.detalle):""}${(()=>{const c=m.cuenta_contable_id&&planCuentas.find(x=>x.id===m.cuenta_contable_id);if(c)return` · <span style="font-family:monospace;background:var(--surf2);padding:1px 5px;border-radius:4px">${esc(c.codigo)}</span>`;
+              // Sin cuenta vinculada: mostrar la que usan los asientos (por tipo de medio); los «Ambas» van a la cuenta de la sociedad que paga
+              const auto=getBancoCodigoPorMedio(m.nombre,m.sociedad&&m.sociedad!=="Ambas"?m.sociedad:"SUDES");
+              return ` · <span style="font-family:monospace;background:var(--surf2);padding:1px 5px;border-radius:4px;opacity:.75" title="No tiene cuenta vinculada: los asientos usan esta según el tipo de medio${(m.sociedad||"Ambas")==="Ambas"?", en el plan de la sociedad que paga":""}">${esc(auto)} (automática)</span>`;})()}</div>
           </div>
           ${m.es_personal?`<span class="badge" style="font-size:10px;background:var(--re);color:#fff">⚠️ Personal</span>`:""}
           <span class="badge" style="font-size:10px;background:${m.activo?"var(--gr)":"var(--tx3)"};color:#fff">${m.activo?"Activo":"Inactivo"}</span>
@@ -28191,6 +28194,9 @@ function getBancoCodigoPorMedio(medio,sociedad){
     if(cta)return cta.codigo;
   }
   const m=(medio||"").toLowerCase();
+  // Sin cuenta vinculada (o medio «Ambas», que no puede tener una sola porque cada sociedad tiene su plan): decidir por el tipo
+  if(medioObj?.tipo==="cheque")return"1.1.01.005";                                   // cheques de terceros en cartera
+  if(medioObj?.tipo==="efectivo"&&/\busd\b|u\$s|d[oó]lar/i.test(medio||""))return"1.1.01.007"; // caja en dólares
   if(m.includes("macro")&&sociedad==="POINTERS")return"1.1.01.003";
   if(m.includes("macro"))return"1.1.01.002";
   if(m.includes("mercado pago")||m.includes(" mp "))return"1.1.01.004";
