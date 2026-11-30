@@ -33120,7 +33120,12 @@ function _rubCalcular(D,soc){
   // 11. Préstamos y planes de pago (capital pendiente del cronograma)
   const capPend=p=>{const q=D.cuo.filter(c=>c.prestamo_id===p.id);const conCap=q.some(c=>c.capital!=null&&+c.capital>0);return conCap?q.filter(c=>!c.pagada).reduce((t,c)=>t+(+c.capital||0),0):(+p.saldo_actual||0);};
   const grupos={"2.1.02.001":"Préstamos bancarios","2.1.03.010":"Planes de pago ARCA","2.1.03.011":"Planes de pago Rentas (IIBB)","2.1.03.016":"Planes de pago Municipalidad (TISH)"};
-  const prs=D.pres.filter(p=>p.sociedad===soc&&p.activo!==false&&!_esPlanSocio(p)&&!/sudes|pointers|vinculad/i.test((p.nombre||"")+" "+(p.entidad||"")));
+  const esAhorro=p=>/grupo:?\s*\d|orden:?\s*\d|plan de ahorro/i.test(p.nombre||"");   // planes de ahorro de vehículos (Amarok, Nivus, Strada…)
+  const prs=D.pres.filter(p=>p.sociedad===soc&&p.activo!==false&&!_esPlanSocio(p)&&!esAhorro(p)&&!/sudes|pointers|vinculad/i.test((p.nombre||"")+" "+(p.entidad||"")));
+  const ahorros=D.pres.filter(p=>p.sociedad===soc&&p.activo!==false&&esAhorro(p)).map(p=>({p,s:_rubR2(capPend(p))})).filter(x=>x.s>0.5);
+  const libAh=_rubLib(D,soc,"2.2.02.001",corte,true);
+  if(ahorros.length||libAh.n)add({grupo:"Deudas",rubro:"Planes de ahorro (vehículos)",cuenta:"2.2.02.001",libros:libAh.v,aux:null,fuente:`Cuotas impagas en Cash Flow → Préstamos: ${_rubM(ahorros.reduce((t,x)=>t+x.s,0))}`,
+    detalle:ahorros.map(x=>`${x.p.nombre} · ${x.p.entidad||""} · ${_rubM(x.s)}`),nota:"Informativo: el plan de ahorro no es una deuda por el total de las cuotas futuras. Definir con los contadores qué parte va al balance."});
   Object.entries(grupos).forEach(([cta,nom])=>{
     const ps=prs.filter(p=>_ctaDeudaPrestamo(p)===cta).map(p=>({p,s:_rubR2(capPend(p))})).filter(x=>x.s>0.5);
     const lib=_rubLib(D,soc,cta,corte,true);
