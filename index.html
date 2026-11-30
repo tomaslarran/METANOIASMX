@@ -1171,6 +1171,10 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 13h18"/></svg>
         Bienes de uso
       </div>
+      <div class="sitem" onclick="goPage('rubros',this)" id="nav-rubros">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7l-3 7a4 4 0 0 0 6 0z"/><path d="M19 7l-3 7a4 4 0 0 0 6 0z"/></svg>
+        Saldos por rubro
+      </div>
       <div class="sitem" onclick="goPage('facturas',this)" id="nav-facturas">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l3-2 3 2 3-2 3 2 3-2 1 .7V2z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
         Facturas emitidas
@@ -3057,6 +3061,13 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
     <div><div class="pg-title">Bienes de uso</div><div class="pg-title-sub">Simuladores, equipos, vehículos, muebles e instalaciones · amortización mensual</div></div>
   </div>
   <div id="bu-body"></div>
+</div>
+
+<div id="pg-rubros" style="display:none">
+  <div class="pg-header">
+    <div><div class="pg-title">Saldos por rubro</div><div class="pg-title-sub">Cada cuenta del balance contra su respaldo: caja, extracto, cheques, préstamos, proveedores, clientes, bienes de uso</div></div>
+  </div>
+  <div id="rub-body"></div>
 </div>
 
 <div id="pg-productos" style="display:none">
@@ -6787,6 +6798,7 @@ function goPage(name,el){
   if(name==="clientes")loadClientes();
   if(name==="productos")loadProductosPage();
   if(name==="bienes")loadBienesUso();
+  if(name==="rubros")loadRubros();
   if(name==="elearning")loadElearning();
   if(name==="comprobantes"){loadComprobantes();cargarProductosFinn();}
   if(name==="impuestos")loadImpuestos();
@@ -32986,6 +32998,207 @@ document.addEventListener("click",e=>{
 let productosFinn=[],_pfDiff=null;
 // ── Página «Productos»: ver y editar el catálogo (código, uso, IVA, cuenta de gasto, activo) ──
 let _prodQ="",_prodUso="",_prodFiltro="",_prodCuentas=[];
+// ── SALDOS POR RUBRO: cada cuenta del balance contra su registro de respaldo (pedido de los contadores, reunión 12/11/2026) ──
+// Libros = asientos activos del ejercicio hasta la fecha de corte. Respaldo = el registro operativo del panel
+// (caja, extracto del banco, cartera de cheques, cronograma de préstamos, comprobantes, facturas emitidas, bienes de uso).
+// Algunos respaldos son «estado actual» (no se pueden ver a una fecha pasada): se marcan, y conviene usarlos con corte = hoy.
+let _rub={soc:"SUDES",corte:"",datos:null,abiertos:new Set()};
+const _rubR2=v=>Math.round((Number(v)+Number.EPSILON)*100)/100;
+const _rubM=v=>(v<0?"-":"")+"$"+Math.abs(_rubR2(v)).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2});
+function _rubEjIni(f){const y=parseInt(f.slice(0,4)),m=parseInt(f.slice(5,7));return(m>=7?y:y-1)+"-07-01";}
+async function loadRubros(){
+  if(!_rub.corte)_rub.corte=today();
+  const el=document.getElementById("rub-body");if(!el)return;
+  el.innerHTML='<div class="empty">Calculando saldos…</div>';
+  try{_rub.datos=await _rubCargar(_rub.corte);}catch(e){el.innerHTML=`<div class="empty">Error al cargar: ${esc(e.message)}</div>`;return;}
+  renderRubros();
+}
+async function _rubCargar(corte){
+  const ini=_rubEjIni(corte);
+  const [movs,caja,ext,bmov,cob,inv,ant,comp,fe,cobros,ech,pres,cuo,apo,bie,bam]=await Promise.all([
+    _sbAll(`asientos_movimientos?select=debe,haber,plan_cuentas!inner(codigo,nombre),asientos_contables!inner(fecha,sociedad,anulado)&asientos_contables.anulado=eq.false&asientos_contables.fecha=gte.${ini}&asientos_contables.fecha=lte.${corte}`),
+    _sbAll(`caja_movimientos?select=sociedad,fecha,tipo,monto,moneda&fecha=lte.${corte}`),
+    sb("extractos_bancarios?select=id,sociedad,periodo_desde,periodo_hasta,saldo_final&order=periodo_hasta.desc"),
+    _sbAll(`banco_movimientos?select=sociedad,fecha,saldo,extracto_id,created_at&saldo=not.is.null&fecha=lte.${corte}&order=fecha.desc,created_at.desc`).catch(()=>[]),
+    _sbAll("cf_cobranzas?select=id,nombre,sociedad,monto,estado,tipo,notas,fecha_vencimiento,numero_cheque&estado=in.(Pendiente,Vencido)"),
+    sb("cf_inversiones?select=nombre,sociedad,estado,valor_actual,capital,entidad"),
+    sb("anticipos_proveedores?select=sociedad,fecha,proveedor,monto,monto_aplicado,estado"),
+    _sbAll("comprobantes_compra?select=id,sociedad,fecha,fecha_imputacion,tipo,numero,proveedor,total,estado,monto_pagado,moneda"),
+    _sbAll("facturas_emitidas?select=id,sociedad,fecha,cbte_tipo,pto_vta,cbte_numero,receptor_nombre,total,estado,ambiente,comprobante_asociado&ambiente=eq.produccion&estado=eq.autorizada"),
+    feCargarCobros(),
+    sb("echeqs_propios?select=sociedad,numero,beneficiario,monto,estado,fecha_emision,fecha_pago"),
+    sb("cf_prestamos?select=id,nombre,entidad,sociedad,saldo_actual,activo,tipo"),
+    _sbAll("cf_prestamos_cuotas?select=prestamo_id,capital,pagada"),
+    sb("aportes_socios?select=sociedad,fecha,tipo,monto").catch(()=>[]),
+    sb("bienes_uso?select=id,sociedad,categoria,fecha_alta,fecha_baja,estado,valor_origen,amort_acum_inicial,cuenta_activo,cuenta_amort_acum").catch(()=>[]),
+    sb("bienes_uso_amortizaciones?select=bien_id,periodo,monto").catch(()=>[]),
+  ]);
+  return{corte,ini,movs,caja,ext,bmov,cob,inv,ant,comp,fe,cobros,ech,pres,cuo,apo,bie,bam};
+}
+// Saldo contable de una cuenta (o de las que empiezan con un prefijo) a una fecha; signo natural: activo debe−haber, pasivo haber−debe
+function _rubLib(D,soc,codigos,hasta,pasivo){
+  const set=[].concat(codigos);let s=0,n=0;
+  D.movs.forEach(m=>{const a=m.asientos_contables,c=m.plan_cuentas&&m.plan_cuentas.codigo;
+    if(!a||a.sociedad!==soc||!c||(hasta&&a.fecha>hasta))return;
+    if(!set.some(x=>x.endsWith(".")?c.startsWith(x):c===x))return;
+    s+=(parseFloat(m.debe)||0)-(parseFloat(m.haber)||0);n++;});
+  return{v:_rubR2(pasivo?-s:s),n};
+}
+function _rubCalcular(D,soc){
+  const corte=D.corte,R=[];
+  const add=(r)=>{r.dif=r.aux==null?null:_rubR2(r.libros-r.aux);R.push(r);};
+  const esCartera=c=>/\[EN CARTERA/i.test(c.notas||"");
+  const esCheq=c=>/cheq/i.test(c.tipo||"");
+  // 1. Caja en pesos
+  const cajaPanel=D.caja.filter(c=>c.sociedad===soc&&(c.moneda||"ARS")==="ARS").reduce((t,c)=>t+(c.tipo==="ingreso"?1:-1)*(parseFloat(c.monto)||0),0);
+  add({grupo:"Disponibilidades",rubro:"Caja en pesos",cuenta:"1.1.01.001",libros:_rubLib(D,soc,"1.1.01.001",corte).v,aux:_rubR2(cajaPanel),fuente:"Movimientos de Caja del panel (Cash Flow → Caja)",
+    nota:"Toda salida o entrada de efectivo con asiento debería tener su movimiento de caja, y al revés. Una diferencia suele ser un pago en efectivo registrado solo en un lado."});
+  // 2. Caja en dólares (info: los libros están en pesos)
+  const usd=D.caja.filter(c=>c.sociedad===soc&&c.moneda==="USD").reduce((t,c)=>t+(c.tipo==="ingreso"?1:-1)*(parseFloat(c.monto)||0),0);
+  const libUsd=_rubLib(D,soc,"1.1.01.007",corte);
+  if(libUsd.n||usd)add({grupo:"Disponibilidades",rubro:"Caja en dólares",cuenta:"1.1.01.007",libros:libUsd.v,aux:null,fuente:`Caja del panel: U$S ${_rubR2(usd).toLocaleString("es-AR")}`,nota:"Los libros valúan los dólares en pesos (costo de compra). Comparar la cantidad de dólares contra el efectivo real."});
+  // 3. Banco Macro en pesos, contra el saldo del extracto importado
+  const ctaBco=soc==="POINTERS"?"1.1.01.003":"1.1.01.002";
+  const exts=D.ext.filter(e=>e.sociedad===soc&&e.periodo_desde<=corte).sort((a,b)=>String(b.periodo_hasta).localeCompare(String(a.periodo_hasta)));
+  const ex=exts[0];
+  if(ex){
+    let f,saldo,cubre=ex.periodo_hasta>=corte;
+    if(!cubre||ex.periodo_hasta===corte){f=ex.periodo_hasta<corte?ex.periodo_hasta:corte;saldo=parseFloat(ex.saldo_final);}
+    else{const m=D.bmov.find(b=>b.sociedad===soc&&b.extracto_id===ex.id&&b.fecha<=corte);f=m?m.fecha:ex.periodo_desde;saldo=m?parseFloat(m.saldo):null;}
+    add({grupo:"Disponibilidades",rubro:`Banco Macro ${soc} (al ${fmt(f)})`,cuenta:ctaBco,libros:_rubLib(D,soc,ctaBco,f).v,aux:saldo==null?null:_rubR2(saldo),fuente:`Saldo del extracto importado al ${fmt(f)}${!cubre?` (último extracto: hasta ${fmt(ex.periodo_hasta)})`:""}`,
+      nota:"Se compara a la fecha del extracto. Las diferencias se buscan en Cash Flow → Conciliación (movimientos del banco sin asiento o asientos sin movimiento)."});
+  }else add({grupo:"Disponibilidades",rubro:`Banco Macro ${soc}`,cuenta:ctaBco,libros:_rubLib(D,soc,ctaBco,corte).v,aux:null,fuente:"Sin extracto importado",nota:"Importar el extracto del mes para poder comparar."});
+  const libBUsd=_rubLib(D,soc,"1.1.01.006",corte);
+  if(libBUsd.n)add({grupo:"Disponibilidades",rubro:"Banco Macro en dólares",cuenta:"1.1.01.006",libros:libBUsd.v,aux:null,fuente:"Extracto en dólares (se importa por script)",nota:"Valuado en pesos; comparar los dólares contra el extracto USD."});
+  // 4. Cheques de terceros en cartera (estado actual)
+  const cart=D.cob.filter(c=>c.sociedad===soc&&esCheq(c)&&esCartera(c));
+  const sinAs=D.cob.filter(c=>c.sociedad===soc&&esCheq(c)&&!esCartera(c));
+  add({grupo:"Disponibilidades",rubro:"Cheques de terceros en cartera",cuenta:"1.1.01.005",libros:_rubLib(D,soc,"1.1.01.005",corte).v,aux:_rubR2(cart.reduce((t,c)=>t+(+c.monto||0),0)),actual:true,
+    fuente:"Cheques pendientes de cobro ya ingresados en contabilidad (Cobranzas)",
+    detalle:[...cart.map(c=>`${c.nombre} · vto ${fmt(c.fecha_vencimiento)} · ${_rubM(+c.monto)}${c.estado==="Vencido"?" · VENCIDO":""}`),
+      ...(sinAs.length?[`— Además hay ${sinAs.length} cheque${sinAs.length>1?"s":""} en Cobranzas por ${_rubM(sinAs.reduce((t,c)=>t+(+c.monto||0),0))} que todavía no entran a la contabilidad (se asientan al cobrar la factura): ${sinAs.map(c=>c.nombre+(c.estado==="Vencido"?" (VENCIDO)":"")).join(", ")}`]:[])]});
+  // 5. Deudores por ventas
+  const fes=D.fe.filter(f=>f.sociedad===soc&&f.fecha<=corte);
+  let deud=0;const pend=[];
+  fes.forEach(f=>{const nc=FE_ES_NC(f.cbte_tipo),t=parseFloat(f.total)||0;const s=nc?-t:t-(D.cobros[f.id]||0);deud+=s;if(!nc&&s>0.5)pend.push(`${f.receptor_nombre||"s/d"} · ${String(f.pto_vta).padStart(4,"0")}-${String(f.cbte_numero).padStart(8,"0")} · ${fmt(f.fecha)} · saldo ${_rubM(s)}`);});
+  add({grupo:"Créditos",rubro:"Deudores por ventas",cuenta:"1.1.02.002",libros:_rubLib(D,soc,"1.1.02.002",corte).v,aux:_rubR2(deud),actual:true,fuente:"Facturas emitidas en producción menos notas de crédito y cobros registrados",detalle:pend,
+    nota:"Una nota de crédito resta del total (aunque anule una factura cobrada). Diferencias: facturas sin asiento de devengado (Facturas emitidas → 🧮 Contabilizar ventas) o cobros asentados fuera de la factura."});
+  // 6. Anticipos a proveedores
+  const ants=D.ant.filter(a=>a.sociedad===soc&&a.fecha<=corte&&a.estado!=="anulado");
+  const antS=ants.reduce((t,a)=>t+Math.max(0,(+a.monto||0)-(+a.monto_aplicado||0)),0);
+  add({grupo:"Créditos",rubro:"Anticipos a proveedores",cuenta:"1.1.05.001",libros:_rubLib(D,soc,"1.1.05.001",corte).v,aux:_rubR2(antS),actual:true,fuente:"Anticipos abiertos (Comprobantes → 📎 Anticipos)",
+    detalle:ants.filter(a=>(+a.monto||0)-(+a.monto_aplicado||0)>0.5).map(a=>`${a.proveedor} · ${fmt(a.fecha)} · ${_rubM((+a.monto||0)-(+a.monto_aplicado||0))}`)});
+  const cst=_rubLib(D,soc,"1.1.05.003",corte);
+  if(cst.n)add({grupo:"Créditos",rubro:"Consumos con tarjeta sin comprobante",cuenta:"1.1.05.003",libros:cst.v,aux:null,fuente:"A regularizar",nota:"Consumos de la Visa sin factura cargada: se cancelan al cargar cada factura. Lo ideal es que quede en cero."});
+  // 7. Inversiones (valor actual de mercado)
+  const invs=D.inv.filter(i=>i.sociedad===soc&&i.estado==="Activa");
+  add({grupo:"Inversiones",rubro:"Inversiones (fondos)",cuenta:"1.1.04.001",libros:_rubLib(D,soc,"1.1.04.001",corte).v,aux:_rubR2(invs.reduce((t,i)=>t+(+i.valor_actual||0),0)),actual:true,
+    fuente:"Valor actual de las inversiones activas (Cash Flow → Inversiones)",detalle:invs.map(i=>`${i.nombre} · ${i.entidad||""} · valor ${_rubM(+i.valor_actual)} · capital ${_rubM(+i.capital)}`),
+    nota:"Los libros están a valor nominal (lo puesto menos lo rescatado): la diferencia incluye el rendimiento no reconocido. Pendiente: conciliar contra el extracto del fondo (Rosario Valores / Avantia) y asentar la valuación al cierre."});
+  // 8. Bienes de uso
+  const bs=D.bie.filter(b=>b.sociedad===soc&&b.estado!=="baja"&&(b.fecha_alta||"")<=corte);
+  const mesC=corte.slice(0,7);
+  const origen=bs.reduce((t,b)=>t+(+b.valor_origen||0),0);
+  const amAc=bs.reduce((t,b)=>t+(+b.amort_acum_inicial||0)+D.bam.filter(a=>a.bien_id===b.id&&a.periodo<=mesC).reduce((s,a)=>s+(+a.monto||0),0),0);
+  const ctasAct=[...new Set(D.bie.map(b=>b.cuenta_activo).filter(Boolean))],ctasAm=[...new Set(D.bie.map(b=>b.cuenta_amort_acum).filter(Boolean))];
+  add({grupo:"Bienes de uso",rubro:"Bienes de uso — valor de origen",cuenta:"1.2.0x.001",libros:_rubLib(D,soc,ctasAct,corte).v,aux:_rubR2(origen),fuente:`Registro de bienes de uso (${bs.length} bienes)`});
+  add({grupo:"Bienes de uso",rubro:"Amortización acumulada",cuenta:"1.2.0x.002",libros:_rubLib(D,soc,ctasAm,corte,true).v,aux:_rubR2(amAc),fuente:"Amortización inicial + meses calculados",
+    nota:"Si los libros quedan por debajo, falta correr «🧮 Calcular amortización» en Bienes de uso hasta el mes del corte."});
+  // 9. Proveedores (comprobantes revisados del ejercicio; estado de pago actual)
+  const cs=D.comp.filter(c=>(c.sociedad||"SUDES")===soc&&c.estado!=="cerrado"&&(c.fecha_imputacion||c.fecha||"")<=corte&&(c.fecha_imputacion||c.fecha||"")>=D.ini);
+  let prov=0;const sinRev=cs.filter(c=>c.estado==="pendiente"),provDet=new Map();
+  cs.filter(c=>c.estado!=="pendiente"&&String(c.tipo||"")!=="X").forEach(c=>{const nc=String(c.tipo||"").startsWith("NC"),t=Math.abs(parseFloat(c.total)||0);
+    let s=c.estado==="pagado"?0:(nc?-t:t-Math.min(parseFloat(c.monto_pagado)||0,t));if(Math.abs(s)<0.005)return;prov+=s;
+    const k=c.proveedor||"(sin nombre)";provDet.set(k,(provDet.get(k)||0)+s);});
+  add({grupo:"Deudas",rubro:"Proveedores",cuenta:"2.1.01.001",libros:_rubLib(D,soc,"2.1.01.001",corte,true).v,aux:_rubR2(prov),actual:true,fuente:"Facturas de compra revisadas del ejercicio sin pagar (o con saldo)",
+    detalle:[...[...provDet.entries()].sort((a,b)=>b[1]-a[1]).map(([k,v])=>`${k} · ${_rubM(v)}`),...(sinRev.length?[`— Sin revisar (todavía sin asiento, no cuentan): ${sinRev.length} comprobante${sinRev.length>1?"s":""} por ${_rubM(sinRev.reduce((t,c)=>t+Math.abs(+c.total||0),0))}`]:[])],
+    nota:"Diferencias típicas: pagos con asiento pero la factura no figura pagada, facturas pagadas sin asiento de pago, o deudas de ejercicios anteriores (la apertura trajo Proveedores en cero)."});
+  // 10. Echeq propios pendientes de débito
+  const eqs=D.ech.filter(e=>e.sociedad===soc&&e.estado==="emitido"&&(e.fecha_emision||"")<=corte);
+  add({grupo:"Deudas",rubro:"Echeq emitidos pendientes de débito",cuenta:"2.1.01.002",libros:_rubLib(D,soc,"2.1.01.002",corte,true).v,aux:_rubR2(eqs.reduce((t,e)=>t+(+e.monto||0),0)),actual:true,fuente:"Echeq propios emitidos (Cuentas & Caja → 🧾 Echeq propios)",
+    detalle:eqs.map(e=>`N° ${e.numero} · ${e.beneficiario||""} · paga ${fmt(e.fecha_pago)} · ${_rubM(+e.monto)}`)});
+  // 11. Préstamos y planes de pago (capital pendiente del cronograma)
+  const capPend=p=>{const q=D.cuo.filter(c=>c.prestamo_id===p.id);const conCap=q.some(c=>c.capital!=null&&+c.capital>0);return conCap?q.filter(c=>!c.pagada).reduce((t,c)=>t+(+c.capital||0),0):(+p.saldo_actual||0);};
+  const grupos={"2.1.02.001":"Préstamos bancarios","2.1.03.010":"Planes de pago ARCA","2.1.03.011":"Planes de pago Rentas (IIBB)","2.1.03.016":"Planes de pago Municipalidad (TISH)"};
+  const prs=D.pres.filter(p=>p.sociedad===soc&&p.activo!==false&&!_esPlanSocio(p)&&!/sudes|pointers|vinculad/i.test((p.nombre||"")+" "+(p.entidad||"")));
+  Object.entries(grupos).forEach(([cta,nom])=>{
+    const ps=prs.filter(p=>_ctaDeudaPrestamo(p)===cta).map(p=>({p,s:_rubR2(capPend(p))})).filter(x=>x.s>0.5);
+    const lib=_rubLib(D,soc,cta,corte,true);
+    if(!ps.length&&!lib.n)return;
+    add({grupo:"Deudas",rubro:nom,cuenta:cta,libros:lib.v,aux:_rubR2(ps.reduce((t,x)=>t+x.s,0)),actual:true,fuente:"Capital de las cuotas impagas (Cash Flow → Préstamos)",
+      detalle:ps.map(x=>`${x.p.nombre} · ${x.p.entidad||""} · ${_rubM(x.s)}`),nota:"Si el cronograma no tiene el capital de cada cuota se usa el saldo cargado en el préstamo."});
+  });
+  // 12. Préstamo entre sociedades: el pasivo de SUDES tiene que ser igual al activo de POINTERS
+  const vSud=_rubLib(D,"SUDES","2.1.02.002",corte,true),vPoi=_rubLib(D,"POINTERS","1.1.07.001",corte);
+  if(vSud.n||vPoi.n)add({grupo:"Deudas",rubro:"Préstamo entre sociedades (POINTERS → SUDES)",cuenta:soc==="SUDES"?"2.1.02.002":"1.1.07.001",libros:soc==="SUDES"?vSud.v:vPoi.v,aux:soc==="SUDES"?vPoi.v:vSud.v,fuente:`Libros de ${soc==="SUDES"?"POINTERS (1.1.07.001)":"SUDES (2.1.02.002)"}`,nota:"Lo que una sociedad debe tiene que coincidir con lo que la otra tiene a cobrar."});
+  // 13. Aportes de socios
+  const ctaAp=soc==="POINTERS"?"2.1.05.002":"2.1.05.001";
+  const ap=D.apo.filter(a=>a.sociedad===soc&&(a.fecha||"")<=corte).reduce((t,a)=>t+(a.tipo==="devolucion"?-1:1)*(+a.monto||0),0);
+  add({grupo:"Deudas",rubro:"Aportes de socios (pagos con plata propia)",cuenta:ctaAp,libros:_rubLib(D,soc,ctaAp,corte,true).v,aux:_rubR2(ap),fuente:"Aportes menos devoluciones (Cuentas Corrientes → 🤝 Socios)"});
+  // 14. Anticipos de clientes: los cheques de Fenix que venían en la cartera al 30/06 y todavía no se aplicaron
+  const antCli=D.cob.filter(c=>c.sociedad===soc&&/\[EN CARTERA 30\/06\]/i.test(c.notas||""));
+  const libAC=_rubLib(D,soc,"2.1.07.001",corte,true);
+  if(libAC.n||antCli.length)add({grupo:"Deudas",rubro:"Anticipos de clientes",cuenta:"2.1.07.001",libros:libAC.v,aux:_rubR2(antCli.reduce((t,c)=>t+(+c.monto||0),0)),actual:true,fuente:"Cheques del balance al 30/06 todavía sin aplicar a una factura",
+    detalle:antCli.map(c=>`${c.nombre} · vto ${fmt(c.fecha_vencimiento)} · ${_rubM(+c.monto)}`),nota:"Cada mes, al facturar a Fenix, se aplica el anticipo con 🧮 Contabilizar cobro → el cheque del mes."});
+  // 15. Tarjetas: sin respaldo en el panel (se controla contra el último resumen)
+  const tj=_rubLib(D,soc,"2.1.06.",corte,true);
+  if(tj.n)add({grupo:"Deudas",rubro:"Tarjeta Visa",cuenta:"2.1.06.00x",libros:tj.v,aux:null,fuente:"Comparar contra el saldo del último resumen de la tarjeta",nota:"Saldo positivo = deuda con la tarjeta."});
+  return R;
+}
+function renderRubros(){
+  const el=document.getElementById("rub-body");if(!el)return;
+  const D=_rub.datos;if(!D){el.innerHTML='<div class="empty">Sin datos</div>';return;}
+  const R=_rubCalcular(D,_rub.soc);
+  const comp=R.filter(r=>r.dif!=null),ok=comp.filter(r=>Math.abs(r.dif)<1),mal=comp.filter(r=>Math.abs(r.dif)>=1);
+  const esHoy=D.corte===today();
+  let grupo="";
+  const filas=R.map((r,i)=>{
+    const g=r.grupo!==grupo?(grupo=r.grupo,`<tr><td colspan="6" style="padding:12px 6px 4px;font-weight:700;color:var(--tx2);font-size:11px;text-transform:uppercase;letter-spacing:.04em">${esc(r.grupo)}</td></tr>`):"";
+    const est=r.dif==null?`<span style="color:var(--tx3)">ℹ️ informativo</span>`:(Math.abs(r.dif)<1?`<span style="color:var(--gr);font-weight:700">✓ cuadra</span>`:`<span style="color:#D97706;font-weight:700">⚠️ ${_rubM(r.dif)}</span>`);
+    const abierto=_rub.abiertos.has(i),tieneDet=(r.detalle&&r.detalle.length)||r.nota;
+    return g+`<tr style="border-bottom:1px solid var(--b2);${tieneDet?"cursor:pointer":""}" ${tieneDet?`onclick="_rubToggle(${i})"`:""}>
+      <td style="padding:7px 6px"><div style="font-weight:600;color:var(--tx)">${tieneDet?(abierto?"▾ ":"▸ "):""}${esc(r.rubro)}</div><div style="color:var(--tx3);font-size:11px">${esc(r.fuente)}${r.actual&&!esHoy?` · <span style="color:#D97706">respaldo a hoy, no a la fecha de corte</span>`:""}</div></td>
+      <td style="padding:7px 6px;color:var(--tx3);font-family:monospace">${esc(r.cuenta)}</td>
+      <td style="padding:7px 6px;text-align:right;white-space:nowrap">${_rubM(r.libros)}</td>
+      <td style="padding:7px 6px;text-align:right;white-space:nowrap">${r.aux==null?"—":_rubM(r.aux)}</td>
+      <td style="padding:7px 6px;text-align:right;white-space:nowrap">${est}</td></tr>
+      ${abierto?`<tr><td colspan="5" style="padding:4px 6px 12px 22px;font-size:12px;color:var(--tx2)">${r.nota?`<div style="margin-bottom:6px;color:var(--tx3)">${esc(r.nota)}</div>`:""}${(r.detalle||[]).map(d=>`<div>• ${esc(d)}</div>`).join("")}</td></tr>`:""}`;
+  }).join("");
+  el.innerHTML=`
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
+      <div class="fbar" style="margin:0">${["SUDES","POINTERS"].map(s=>`<button class="fb${s===_rub.soc?" on":""}" onclick="_rub.soc='${s}';_rub.abiertos.clear();renderRubros()">${s}</button>`).join("")}</div>
+      <label style="font-size:12px;color:var(--tx3)">Corte al <input type="date" class="fi" style="max-width:160px;display:inline-block" value="${D.corte}" onchange="_rub.corte=this.value;_rub.abiertos.clear();loadRubros()"></label>
+      <button class="btn sm" onclick="_rub.corte=today();loadRubros()">Hoy</button>
+      <span style="flex:1"></span>
+      <button class="btn" onclick="rubExportarExcel()">📥 Exportar Excel</button>
+    </div>
+    <div class="stat-row" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+      <div class="sc"><div class="sc-l">Rubros que cuadran</div><div class="sc-v" style="color:var(--gr)">${ok.length} de ${comp.length}</div><div class="sc-s">Diferencia menor a $1</div></div>
+      <div class="sc"><div class="sc-l">Rubros con diferencia</div><div class="sc-v" style="color:${mal.length?"#D97706":"var(--gr)"}">${mal.length}</div><div class="sc-s">Tocá cada rubro para ver el detalle</div></div>
+      <div class="sc"><div class="sc-l">Ejercicio</div><div class="sc-v" style="font-size:16px">${fmt(D.ini)} → ${fmt(D.corte)}</div><div class="sc-s">Libros: asientos activos hasta el corte</div></div>
+    </div>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
+      <thead><tr style="color:var(--tx3);border-bottom:1px solid var(--b);text-align:left">
+        <th style="padding:6px">Rubro</th><th style="padding:6px">Cuenta</th><th style="padding:6px;text-align:right">Libros</th><th style="padding:6px;text-align:right">Respaldo</th><th style="padding:6px;text-align:right">Diferencia</th></tr></thead>
+      <tbody>${filas}</tbody></table></div>
+    <div style="margin-top:10px;font-size:11px;color:var(--tx3)">Diferencia = libros − respaldo. Los rubros marcados «respaldo a hoy» toman el estado actual del registro (cheques, préstamos, pagos): para compararlos usá el corte de hoy.</div>`;
+}
+function _rubToggle(i){_rub.abiertos.has(i)?_rub.abiertos.delete(i):_rub.abiertos.add(i);renderRubros();}
+async function rubExportarExcel(){
+  try{
+    await _paqLib("xlsx");
+    const D=_rub.datos;if(!D)return;
+    const wb=XLSX.utils.book_new();
+    ["SUDES","POINTERS"].forEach(soc=>{
+      const R=_rubCalcular(D,soc);
+      const filas=[["Grupo","Rubro","Cuenta","Libros","Respaldo","Diferencia","Fuente del respaldo","Respaldo a hoy","Detalle","Nota"]];
+      R.forEach(r=>filas.push([r.grupo,r.rubro,r.cuenta,r.libros,r.aux==null?"":r.aux,r.dif==null?"":r.dif,r.fuente,r.actual?"sí":"",(r.detalle||[]).join("\n"),r.nota||""]));
+      const ws=XLSX.utils.aoa_to_sheet(filas);ws["!cols"]=[{wch:16},{wch:40},{wch:12},{wch:16},{wch:16},{wch:16},{wch:50},{wch:10},{wch:80},{wch:60}];
+      XLSX.utils.book_append_sheet(wb,ws,soc);
+    });
+    XLSX.writeFile(wb,`Saldos_por_rubro_al_${D.corte}.xlsx`);
+  }catch(e){toast("No se pudo exportar: "+e.message,"err");}
+}
 // ── BIENES DE USO: registro de cada bien y amortización mensual (lineal) ──
 let _bienes=[],_bienesAm=[],_buF={soc:"",estado:"activo",q:"",cat:""};
 const _BU_CAT={"Vehículos":["1.2.01.001","1.2.01.002",60],"Muebles y útiles":["1.2.02.001","1.2.02.002",120],"Instalaciones":["1.2.03.001","1.2.03.002",120],"Equipos":["1.2.04.001","1.2.04.002",120]};
