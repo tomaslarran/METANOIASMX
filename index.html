@@ -33220,6 +33220,17 @@ async function loadBienesUso(){
   }catch(e){el.innerHTML='<div class="empty">Falta correr <b>sql_bienes_uso.sql</b> en Supabase para crear las tablas de bienes de uso.</div>';return;}
   renderBienesUso();
 }
+// Estado de la garantía en la lista: sin registrar, vigente, vence pronto o vencida
+function _buGarantiaBadge(b){
+  if(b.estado==="baja"||(!b.garantia_hasta&&!b.garantia_registrada&&!b.marca_modelo))return"";
+  const s=(t,c)=>`<div style="font-size:11px;margin-top:2px;color:${c}">🛡️ ${t}</div>`;
+  const mm=b.marca_modelo?esc(b.marca_modelo)+" · ":"";
+  if(!b.garantia_registrada)return s(mm+"garantía sin registrar en el fabricante","#D97706");
+  if(!b.garantia_hasta)return s(mm+"garantía registrada (falta la fecha de vencimiento)","var(--tx3)");
+  const dias=Math.round((new Date(b.garantia_hasta)-new Date(today()))/86400000);
+  if(dias<0)return s(mm+"garantía vencida el "+fmt(b.garantia_hasta),"var(--tx3)");
+  return s(mm+"garantía hasta "+fmt(b.garantia_hasta)+(dias<=60?` (vence en ${dias} días)`:""),dias<=60?"#D97706":"var(--gr)");
+}
 // Datos calculados de un bien
 function _buCalc(b,A=_bienesAm){
   const base=_buR2((Number(b.valor_origen)||0)-(Number(b.valor_residual)||0));
@@ -33274,7 +33285,7 @@ function renderBienesUso(){
         const desde=baja?`<span style="color:var(--tx3)">De baja ${b.fecha_baja?fmt(b.fecha_baja):""}</span>`:(b.amort_desde?_buFmtMes(b.amort_desde):`<span style="color:#D97706">⏳ Pendiente de recepción</span> <button class="btn sm" style="margin-left:4px" onclick="buMarcarRecibido('${b.id}')">Recibido</button>`);
         return`<tr style="border-bottom:1px solid var(--b2);${baja?"opacity:.55":""}">
           <td style="padding:6px">${esc(b.sociedad)}</td>
-          <td style="padding:6px;max-width:300px"><div style="font-weight:600;color:var(--tx)">${esc(b.descripcion)}</div><div style="color:var(--tx3);font-size:11px">${b.codigo?esc(b.codigo)+" · ":""}${esc(b.proveedor||"")}</div></td>
+          <td style="padding:6px;max-width:300px"><div style="font-weight:600;color:var(--tx)">${esc(b.descripcion)}</div><div style="color:var(--tx3);font-size:11px">${b.codigo?esc(b.codigo)+" · ":""}${esc(b.proveedor||"")}</div>${_buGarantiaBadge(b)}</td>
           <td style="padding:6px">${esc(b.categoria)}</td><td style="padding:6px">${fmt(b.fecha_alta)}</td>
           <td style="padding:6px;text-align:right">${fmtNum(b.valor_origen,true)}</td>
           <td style="padding:6px">${b.vida_util_meses} m <span style="color:var(--tx3)">(${(b.vida_util_meses/12).toFixed(1).replace(".0","")} a)</span></td>
@@ -33316,6 +33327,12 @@ function buAbrirForm(id){
       ${f("Fecha de baja","fecha_baja",b&&b.fecha_baja,"date")}
       ${f("Ubicación","ubicacion",b&&b.ubicacion)}
       <div class="fg form-full"><label class="fl">Notas</label><textarea class="fta" id="bu-notas" style="min-height:50px">${esc(b&&b.notas||"")}</textarea></div>
+      <div class="fg form-full" style="margin-top:6px;font-size:12px;font-weight:700;color:var(--tx2)">🛡️ Garantía</div>
+      ${f("Marca y modelo","marca_modelo",b&&b.marca_modelo)}
+      <div class="fg"><label class="fl">¿Registrada en la app / web del fabricante?</label><select class="fi sel" id="bu-garantia_registrada"><option value="false">No, falta registrarla</option><option value="true"${b&&b.garantia_registrada?" selected":""}>Sí, registrada</option></select></div>
+      ${f("Garantía desde","garantia_desde",b&&b.garantia_desde,"date")}
+      ${f("Garantía hasta","garantia_hasta",b&&b.garantia_hasta,"date")}
+      <div class="fg form-full"><label class="fl">Detalle de la garantía</label><textarea class="fta" id="bu-garantia_detalle" style="min-height:50px" placeholder="App o web donde se registró, cuenta usada, N° de registro, contacto del servicio técnico… (no anotes contraseñas)">${esc(b&&b.garantia_detalle||"")}</textarea></div>
     </div>
     <div style="font-size:11px;color:var(--tx3);margin:6px 0 10px">Dejá vacío «Empieza a amortizar» si el bien todavía no llegó: se amortiza desde el mes que lo marques como recibido.</div>
     <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" onclick="document.getElementById('modal-bu').remove()">Cancelar</button><button class="btn pri" onclick="buGuardar()">Guardar</button></div>`);
@@ -33328,14 +33345,22 @@ async function buGuardar(){
     valor_origen:parseFloat(v("valor_origen")),valor_residual:parseFloat(v("valor_residual"))||0,vida_util_meses:parseInt(v("vida"),10),amort_desde:v("amort_desde")||null,amort_acum_inicial:parseFloat(v("amort_acum_inicial"))||0,
     estado:v("estado"),fecha_baja:v("fecha_baja")||null,ubicacion:v("ubicacion")||null,notas:document.getElementById("bu-notas").value.trim()||null,updated_at:new Date().toISOString()};
   if(!d.descripcion||!d.fecha_alta||!(d.valor_origen>0)||!(d.vida_util_meses>0)){toast("Completá descripción, fecha de alta, valor de origen y vida útil","err");return;}
+  const g={marca_modelo:v("marca_modelo")||null,garantia_registrada:v("garantia_registrada")==="true",garantia_desde:v("garantia_desde")||null,garantia_hasta:v("garantia_hasta")||null,garantia_detalle:document.getElementById("bu-garantia_detalle").value.trim()||null};
+  if(g.garantia_desde&&g.garantia_hasta&&g.garantia_hasta<g.garantia_desde){toast("La garantía no puede vencer antes de empezar","err");return;}
+  const guardar=async body=>{if(id)await sb(`bienes_uso?id=eq.${id}`,{method:"PATCH",body:JSON.stringify(body)});else await sb("bienes_uso",{method:"POST",body:JSON.stringify(body)});};
   try{
-    if(id)await sb(`bienes_uso?id=eq.${id}`,{method:"PATCH",body:JSON.stringify(d)});
-    else await sb("bienes_uso",{method:"POST",body:JSON.stringify(d)});
+    try{await guardar({...d,...g});}
+    catch(e){
+      if(!/garantia|marca_modelo|PGRST204|column/i.test(String(e.message||e)))throw e;
+      await guardar(d);toast("Bien guardado, pero sin los datos de garantía: falta correr sql_bienes_uso_garantia.sql en Supabase","err");
+      document.getElementById("modal-bu")?.remove();await loadBienesUso();return;
+    }
     document.getElementById("modal-bu")?.remove();toast("✓ Bien guardado","ok");await loadBienesUso();
   }catch(e){toast("Error al guardar: "+String(e.message||e).slice(0,100),"err");}
 }
 async function buMarcarRecibido(id){
   const b=_bienes.find(x=>x.id===id);if(!b)return;
+  if(!b.garantia_registrada&&!confirm("La garantía de «"+b.descripcion+"» todavía no figura registrada en el fabricante.\n\n¿Marcarlo como recibido igual? (Después cargá la garantía con ✎ Editar.)"))return;
   const f=prompt("¿En qué fecha llegó / se puso en uso «"+b.descripcion+"»? (AAAA-MM-DD)\nSe empieza a amortizar desde ese mes.",today());
   if(!f)return;if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(f)){toast("Fecha inválida: usá AAAA-MM-DD","err");return;}
   try{await sb(`bienes_uso?id=eq.${id}`,{method:"PATCH",body:JSON.stringify({amort_desde:_buMesDe(f),updated_at:new Date().toISOString()})});toast("✓ Se amortiza desde "+_buFmtMes(_buMesDe(f)),"ok");await loadBienesUso();}
