@@ -156,8 +156,12 @@ serve(async (req) => {
     if (!value?.messages?.[0]) return new Response("OK", { status: 200 });
 
     const msg = value.messages[0];
-    const fromId = msg.from as string;
-    const fromName = (value.contacts?.[0]?.profile?.name as string) || fromId;
+    // Desde los nombres de usuario de WhatsApp (Meta, 2026), «from» y «contacts[].wa_id» pueden venir vacíos
+    // cuando el usuario no comparte su teléfono: entonces se usa su BSUID («from_user_id» / «contacts[].user_id»,
+    // ej. "AR.1349120865…"), que sirve para responderle con «recipient» (ver sendWA). Antes quedaba sin destinatario.
+    const fromId = (msg.from || value.contacts?.[0]?.wa_id || msg.from_user_id || value.contacts?.[0]?.user_id) as string;
+    if (!fromId) { console.error("WhatsApp: mensaje sin remitente identificable", JSON.stringify(msg).slice(0, 300)); return new Response("OK", { status: 200 }); }
+    const fromName = (value.contacts?.[0]?.profile?.name as string) || (value.contacts?.[0]?.profile?.username as string) || fromId;
     const msgId = msg.id as string;
     const waToken = Deno.env.get("META_WA_TOKEN")!;
 
@@ -753,7 +757,7 @@ async function procesarMensaje({ supabase, fromId, fromName, texto, plataforma, 
       respuesta = parsed.mensaje_usuario ?? "¡Perfecto! Le paso tus datos al equipo y en breve se comunican con vos. 😊";
       const platLabel = plataforma === "whatsapp" ? "WhatsApp" : plataforma === "instagram" ? "Instagram DM" : "Facebook Messenger";
       const contactoLinea = plataforma === "whatsapp"
-        ? `\n*Número:* https://wa.me/${fromId.replace(/\D/g, "")}`
+        ? (/^\d+$/.test(fromId) ? `\n*Número:* https://wa.me/${fromId}` : `\n*Usuario de WhatsApp sin teléfono visible* (ID ${fromId}): respondele desde el panel → Comunicaciones → Chats`)
         : `\n*ID:* ${fromId}`;
       const notif = `🚨 *Consulta derivada — Metanoia SMX*\n\n*De:* ${fromName}${contactoLinea}\n*Canal:* ${platLabel}\n*Mensaje:* "${texto}"\n*Motivo:* ${motivoEscalado}\n\nTocá el link para escribirle directo por WhatsApp.`;
       await sendEscalacion(notif);
@@ -795,7 +799,8 @@ async function sendWA(to: string, text: string): Promise<boolean> {
       },
       body: JSON.stringify({
         messaging_product: "whatsapp",
-        to,
+        // Usuario con nombre de usuario que no comparte el teléfono: se le escribe por su BSUID con «recipient»
+        ...(/^\d+$/.test(String(to)) ? { to } : { recipient: to }),
         type: "text",
         text: { body: text },
       }),

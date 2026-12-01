@@ -35,7 +35,9 @@ serve(async (req) => {
         headers: { "Authorization": `Bearer ${waToken}`, "Content-Type": "application/json" },
         body: JSON.stringify({
           messaging_product: "whatsapp",
-          to: from_id,
+          // Usuarios de WhatsApp con nombre de usuario: si no comparten el teléfono, el webhook trae
+          // solo su BSUID (ej. "AR.1349…") y se les escribe con «recipient» en vez de «to».
+          ...(/^\d+$/.test(String(from_id)) ? { to: from_id } : { recipient: from_id }),
           type: "text",
           text: { body: mensaje.trim() },
         }),
