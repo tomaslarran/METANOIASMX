@@ -316,6 +316,15 @@ body.rol-logistica .sitem.logi-visible,
 body.rol-logistica .ssub.logi-visible{display:flex!important}
 body.rol-logistica .sgroup-items{max-height:600px!important}
 body.rol-instructor.perm-cofradia #nav-cofradia{display:flex!important}
+/* Rol «ministerio» (supervisores del Programa MSP): solo ve la sección del programa */
+body.rol-ministerio .sitem:not(.msp-visible),
+body.rol-ministerio .ssub,
+body.rol-ministerio .sgroup-label,
+body.rol-ministerio #gs-topbar-btn,body.rol-ministerio #umenu-avisocompra,body.rol-ministerio #usel,
+body.rol-ministerio #btn-token-alert,body.rol-ministerio #rbtn,body.rol-ministerio #newBtn,
+body.rol-ministerio #mobile-nav,body.rol-ministerio .admin-only-el,body.rol-ministerio #bell-btn{display:none!important}
+body.rol-ministerio .sitem.msp-visible{display:flex!important}
+body.rol-ministerio .sgroup-items{max-height:600px!important}
 body.rol-comunicaciones .admin-only-el,
 body.rol-instructor .admin-only-el,
 body.rol-logistica .admin-only-el{display:none!important}
@@ -1023,6 +1032,10 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
   <div class="sgroup" id="sg-cursos">
     <div class="sgroup-label" onclick="toggleSGroup('sg-cursos')">Cursos<svg class="sg-cursos" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></div>
     <div class="sgroup-items">
+          <div class="sitem inst-visible msp-visible" onclick="goPage('msp',this)" id="nav-msp">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M10 9h4"/><path d="M12 7v4"/></svg>
+            Programa MSP
+          </div>
           <div class="sitem comu-visible inst-visible" onclick="goPage('cursos',this)" id="nav-cursos" style="justify-content:space-between">
             <span style="display:flex;align-items:center;gap:9px">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
@@ -3061,6 +3074,13 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
     <div><div class="pg-title">Bienes de uso</div><div class="pg-title-sub">Simuladores, equipos, vehículos, muebles e instalaciones · amortización mensual</div></div>
   </div>
   <div id="bu-body"></div>
+</div>
+
+<div id="pg-msp" style="display:none">
+  <div class="pg-header">
+    <div><div class="pg-title">Programa MSP</div><div class="pg-title-sub">Convenio con el Ministerio de Salud Pública · residencias, prácticas, asistencia y validaciones</div></div>
+  </div>
+  <div id="msp-body"></div>
 </div>
 
 <div id="pg-rubros" style="display:none">
@@ -6799,6 +6819,7 @@ function goPage(name,el){
   if(name==="productos")loadProductosPage();
   if(name==="bienes")loadBienesUso();
   if(name==="rubros")loadRubros();
+  if(name==="msp")loadMsp();
   if(name==="elearning")loadElearning();
   if(name==="comprobantes"){loadComprobantes();cargarProductosFinn();}
   if(name==="impuestos")loadImpuestos();
@@ -25042,6 +25063,7 @@ function applyRoleUI(rol){
   if(rol==="comunicaciones") document.body.classList.add("rol-comunicaciones");
   if(rol==="instructor")     document.body.classList.add("rol-instructor");
   if(rol==="logistica")      document.body.classList.add("rol-logistica");
+  if(rol==="ministerio")     document.body.classList.add("rol-ministerio");
   const perms=loggedUser?.permisos_extra||[];
   if(perms.includes("cofradia")) document.body.classList.add("perm-cofradia");
 }
@@ -25336,6 +25358,8 @@ function enterPanel(user,isNewLogin){
   if(window.initChatForRole) window.initChatForRole(rol);
 
   if(isNewLogin)toast(`Bienvenido, ${user.nombre} 👋`,"ok");
+  // Supervisores del Ministerio: solo el Programa MSP, sin cargar el resto del panel
+  if(rol==="ministerio"){goPage("msp",document.getElementById("nav-msp"));return;}
   const startPageMap={admin:"alertas",comunicaciones:"comunicaciones",instructor:"cursos",logistica:"comprobantes"};
   const startPage=startPageMap[rol]||"tareas";
   const startNav=document.getElementById(`nav-${startPage}`);
@@ -25817,7 +25841,7 @@ function logout(){
   if(!confirm(`¿Cerrar sesión de ${loggedUser?.nombre||""}?`))return;
   sessionStorage.removeItem("smx_session");
   stopNotifPoll();bellNotifs=[];renderBell();
-  document.body.classList.remove("rol-comunicaciones","rol-instructor","rol-logistica");
+  document.body.classList.remove("rol-comunicaciones","rol-instructor","rol-logistica","rol-ministerio");
   loggedUser=null;authToken=null;
   curUser="";const usel=document.getElementById("usel");if(usel)usel.value="";
   // Restaurar nav items ocultos por rol
@@ -32998,6 +33022,447 @@ document.addEventListener("click",e=>{
 let productosFinn=[],_pfDiff=null;
 // ── Página «Productos»: ver y editar el catálogo (código, uso, IVA, cuenta de gasto, activo) ──
 let _prodQ="",_prodUso="",_prodFiltro="",_prodCuentas=[];
+// ══════════════════════════════════════════════════════════════════════
+// PROGRAMA MSP (convenio con el Ministerio de Salud Pública) — ver plan_programa_msp.md
+// Se apoya en Cursos: un curso por residencia (línea «MSP / Convenio»), los residentes son los inscriptos
+// y las prácticas son las clases del curso. Acá se controla la asistencia a las prácticas, las horas del
+// contrato y las validaciones (instructor → jefatura de residencia / hospital → secretaría del Ministerio).
+// ══════════════════════════════════════════════════════════════════════
+let _msp={tab:"tablero",per:null,cursos:[],ins:[],clases:[],asis:[],vals:[],cins:[],mes:"",fCurso:"",q:"",misCursos:null,logged:{}};
+const MSP_LINEA="MSP / Convenio";
+const MSP_NIVELES={instructor:"Instructor",jefatura:"Jefatura de residencia",hospital:"Autoridades del hospital",secretaria:"Secretaría del Ministerio"};
+const _mspEsMin=()=>loggedUser?.rol==="ministerio";
+const _mspEsAdmin=()=>loggedUser?.rol==="admin";
+const _mspPuedeEditar=()=>loggedUser&&["admin","instructor"].includes(loggedUser.rol);
+const _mspH=v=>(Math.round((+v||0)*100)/100).toLocaleString("es-AR",{maximumFractionDigits:2});
+const _mspNorm=s=>String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().trim();
+const _mspMesLabel=m=>{if(!m)return"";const[y,mm]=m.split("-");return["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"][+mm-1]+" "+y;};
+function _mspMeses(){const p=_msp.per;if(!p)return[];const out=[];let d=new Date(p.inicio+"T12:00");const fin=new Date(p.fin+"T12:00");while(d<=fin){out.push(d.toISOString().slice(0,7));d.setMonth(d.getMonth()+1);}return out;}
+function _mspMinutos(t){if(!t)return null;const[h,m]=String(t).split(":").map(Number);return h*60+(m||0);}
+function _mspHorasEntre(a,b){const x=_mspMinutos(a),y=_mspMinutos(b);if(x==null||y==null||y<=x)return 0;return Math.round((y-x)/60*100)/100;}
+function _mspHorasClase(c){const h=_mspHorasEntre(c.hora_inicio,c.hora_fin);return h||Math.round((+c.duracion_min||0)/60*100)/100;}
+function _mspCurso(id){return _msp.cursos.find(c=>c.id===id);}
+function _mspAlumno(id){const i=_msp.ins.find(x=>x.alumno_id===id);return i?i.alumnos:null;}
+function _mspCuentaHoras(a){return a.presente&&a.participacion_efectiva!==false?(+a.horas_efectivas||0):0;}
+function _mspHorasAlumno(id,excluirClase){return _msp.asis.filter(a=>a.alumno_id===id&&a.clase_id!==excluirClase).reduce((t,a)=>t+_mspCuentaHoras(a),0);}
+function _mspEnPadron(al,fecha){if(!al)return false;if(al.msp_alta&&fecha<al.msp_alta)return false;if(al.msp_baja&&fecha>=al.msp_baja)return false;return true;}
+function _mspCursosVisibles(){return _msp.misCursos?_msp.cursos.filter(c=>_msp.misCursos.has(c.id)):_msp.cursos;}
+async function _mspLogAcceso(que){
+  if(!_mspEsMin()||_msp.logged[que])return;_msp.logged[que]=1;
+  sb("msp_accesos",{method:"POST",body:JSON.stringify({usuario_email:loggedUser.email,rol:loggedUser.rol,que})}).catch(()=>{});
+}
+async function loadMsp(){
+  const el=document.getElementById("msp-body");if(!el)return;
+  el.innerHTML='<div class="empty">Cargando el programa…</div>';
+  try{
+    const L=encodeURIComponent(MSP_LINEA);
+    const [per,cursos]=await Promise.all([
+      sb("msp_periodos?activo=eq.true&order=inicio.desc&limit=1"),
+      sb(`cursos?linea_negocio=eq.${L}&select=id,nombre,estado,fecha_inicio,fecha_fin,msp_residencia,msp_hospital,msp_circuito&order=nombre.asc`)]);
+    _msp.per=per[0]||null;_msp.cursos=cursos;
+    const ids=cursos.map(c=>c.id);
+    if(ids.length){
+      const inq=`in.(${ids.join(",")})`;
+      [_msp.ins,_msp.clases,_msp.asis,_msp.cins]=await Promise.all([
+        _sbAll(`inscripciones?curso_id=${inq}&select=id,curso_id,estado,alumno_id,alumnos(*)`),
+        _sbAll(`curso_clases?curso_id=${inq}&select=*&order=fecha.asc`),
+        _sbAll(`clase_asistencia?curso_id=${inq}&select=*`),
+        _sbAll(`curso_instructores?curso_id=${inq}&select=curso_id,rol,instructor_id,instructores(id,nombre,apellido,email)`)]);
+    }else{_msp.ins=[];_msp.clases=[];_msp.asis=[];_msp.cins=[];}
+    _msp.vals=await sb("msp_validaciones?select=*&order=created_at.desc").catch(()=>[]);
+    // Un instructor ve solo los cursos del programa donde está asignado
+    _msp.misCursos=null;
+    if(loggedUser?.rol==="instructor"){
+      const em=_mspNorm(loggedUser.email);
+      _msp.misCursos=new Set(_msp.cins.filter(ci=>_mspNorm(ci.instructores?.email)===em).map(ci=>ci.curso_id));
+    }
+  }catch(e){
+    const falta=/msp_|clase_asistencia|column|does not exist|PGRST20/i.test(String(e.message||e));
+    el.innerHTML=`<div class="empty">No se pudo cargar el programa. ${falta?"Falta correr <b>sql_programa_msp_fase1.sql</b> en Supabase.":esc(String(e.message||e))}</div>`;return;
+  }
+  if(!_msp.mes){const ms=_mspMeses(),hoy=_mspMesActual();_msp.mes=ms.includes(hoy)?hoy:(ms[0]||hoy);}
+  renderMsp();
+}
+function _mspMesActual(){return today().slice(0,7);}
+function renderMsp(){
+  const el=document.getElementById("msp-body");if(!el)return;
+  if(!_msp.per){el.innerHTML='<div class="empty">No hay un período del convenio cargado. Correr <b>sql_programa_msp_fase1.sql</b>.</div>';return;}
+  const tabs=[["tablero","📊 Tablero"],["cursos","🏥 Residencias"],["padron","👥 Padrón"],["practicas","🩺 Prácticas y asistencia"],["validaciones","✅ Validaciones"]];
+  const p=_msp.per;
+  el.innerHTML=`
+    <div style="font-size:12px;color:var(--tx3);margin-bottom:10px">${esc(p.nombre)} · ${fmt(p.inicio)} → ${fmt(p.fin)} · día 180: <b>${fmt(p.dia_180)}</b> · informe final: <b>${fmt(p.fecha_informe_final)}</b> · expediente ${esc(p.expediente||"")}</div>
+    <div class="fbar" style="margin-bottom:14px">${tabs.map(([k,t])=>`<button class="fb${_msp.tab===k?" on":""}" onclick="_msp.tab='${k}';renderMsp()">${t}</button>`).join("")}</div>
+    <div id="msp-tab"></div>`;
+  _mspLogAcceso("Programa MSP · "+_msp.tab);
+  ({tablero:_mspTablero,cursos:_mspTabCursos,padron:_mspTabPadron,practicas:_mspTabPracticas,validaciones:_mspTabValidaciones})[_msp.tab]();
+}
+// ── Tablero (T1): saldo de horas contra el contrato ──
+function _mspTablero(){
+  const p=_msp.per,el=document.getElementById("msp-tab"),hoy=today();
+  const cursosV=new Set(_mspCursosVisibles().map(c=>c.id));
+  const asis=_msp.asis.filter(a=>cursosV.has(a.curso_id));
+  const horas=asis.reduce((t,a)=>t+_mspCuentaHoras(a),0);
+  const alumnos=new Map();_msp.ins.filter(i=>cursosV.has(i.curso_id)&&i.alumnos).forEach(i=>alumnos.set(i.alumno_id,{al:i.alumnos,curso:i.curso_id}));
+  const activos=[...alumnos.values()].filter(x=>!x.al.msp_baja||x.al.msp_baja>hoy);
+  const res=activos.filter(x=>(x.al.msp_tipo||"residente")==="residente").length,esp=activos.length-res;
+  const meses=_mspMeses(),idx=Math.max(0,meses.indexOf(hoy.slice(0,7))),nMes=hoy<p.inicio?0:(hoy>p.fin?meses.length:idx+1);
+  const ritmo=(+p.horas_mes_base||1600)*nMes,desvio=horas-ritmo,restantes=Math.max(0,meses.length-(hoy<p.inicio?0:idx));
+  const carga=restantes?Math.max(0,((+p.horas_periodo||9600)-horas)/restantes):0;
+  const dias180=Math.round((new Date(p.dia_180+"T12:00")-new Date(hoy+"T12:00"))/86400000);
+  const pct=Math.min(100,horas/(+p.horas_periodo||9600)*100);
+  // Por mes
+  const porMes=meses.map(m=>{const cl=_msp.clases.filter(c=>cursosV.has(c.curso_id)&&String(c.fecha||"").startsWith(m));const ids=new Set(cl.map(c=>c.id));const as=asis.filter(a=>ids.has(a.clase_id));return{m,pr:cl.length,h:as.reduce((t,a)=>t+_mspCuentaHoras(a),0),pa:new Set(as.filter(a=>_mspCuentaHoras(a)>0).map(a=>a.alumno_id)).size};});
+  // Por residencia
+  const porCurso=_mspCursosVisibles().map(c=>{const ins=_msp.ins.filter(i=>i.curso_id===c.id).length;const h=asis.filter(a=>a.curso_id===c.id).reduce((t,a)=>t+_mspCuentaHoras(a),0);return{c,ins,h,meta:ins*(+p.horas_periodo_participante||24)};});
+  // Atrasados: menos horas que las que corresponderían al ritmo del período
+  const frac=Math.min(1,Math.max(0,(new Date(hoy)-new Date(p.inicio))/(new Date(p.dia_180)-new Date(p.inicio))));
+  const esperado=(+p.horas_periodo_participante||24)*frac;
+  const atrasados=activos.map(x=>({...x,h:_mspHorasAlumno(x.al.id)})).filter(x=>x.h+0.01<esperado).sort((a,b)=>a.h-b.h);
+  const kpi=(l,v,s,c)=>`<div class="sc"><div class="sc-l">${l}</div><div class="sc-v"${c?` style="color:${c}"`:""}>${v}</div><div class="sc-s">${s}</div></div>`;
+  el.innerHTML=`
+    <div class="stat-row" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+      ${kpi("Horas efectivas",_mspH(horas)+" h",`de ${_mspH(p.horas_periodo)} h del período (${pct.toFixed(1)} %)`)}
+      ${kpi("Ritmo de referencia",_mspH(ritmo)+" h",`${_mspH(p.horas_mes_base)} h × ${nMes} mes${nMes===1?"":"es"} · desvío ${desvio>=0?"+":""}${_mspH(desvio)} h`,desvio<0?"#D97706":"var(--gr)")}
+      ${kpi("Carga por mes restante",_mspH(carga)+" h",`${restantes} mes${restantes===1?"":"es"} para llegar a ${_mspH(p.horas_periodo)} h`)}
+      ${kpi("Participantes en padrón",activos.length,`${res} residentes · ${esp} especialistas · cupo ${p.cupo_residentes}+${p.cupo_especialistas}`)}
+      ${kpi("Día 180",dias180>=0?dias180+" días":"cumplido",fmt(p.dia_180),dias180>=0&&dias180<=28?"#D97706":"")}
+    </div>
+    <div style="height:10px;background:var(--surf2);border-radius:6px;overflow:hidden;margin-bottom:18px"><div style="height:100%;width:${pct}%;background:var(--ac)"></div></div>
+    ${hoy>="2027-05-01"&&horas<(+p.horas_periodo)?`<div style="background:#F59E0B22;border:1px solid #F59E0B;border-radius:var(--r);padding:10px 12px;margin-bottom:14px;font-size:12px">⚠️ Faltan <b>${_mspH((+p.horas_periodo)-horas)} h</b> para llegar a ${_mspH(p.horas_periodo)} h al ${fmt(p.dia_180)}.</div>`:""}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px">
+      <div><div style="font-weight:700;font-size:12px;margin-bottom:6px">Por mes</div>
+        <table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:var(--tx3);text-align:left;border-bottom:1px solid var(--b)"><th style="padding:5px">Mes</th><th style="padding:5px;text-align:right">Prácticas</th><th style="padding:5px;text-align:right">Participantes</th><th style="padding:5px;text-align:right">Horas</th><th style="padding:5px;text-align:right">Base</th></tr></thead>
+        <tbody>${porMes.map(r=>`<tr style="border-bottom:1px solid var(--b2)"><td style="padding:5px">${_mspMesLabel(r.m)}</td><td style="padding:5px;text-align:right">${r.pr}</td><td style="padding:5px;text-align:right">${r.pa}</td><td style="padding:5px;text-align:right">${_mspH(r.h)}</td><td style="padding:5px;text-align:right;color:var(--tx3)">${_mspH(p.horas_mes_base)}</td></tr>`).join("")}</tbody></table></div>
+      <div><div style="font-weight:700;font-size:12px;margin-bottom:6px">Por residencia</div>
+        ${porCurso.length?`<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:var(--tx3);text-align:left;border-bottom:1px solid var(--b)"><th style="padding:5px">Residencia / curso</th><th style="padding:5px;text-align:right">Inscriptos</th><th style="padding:5px;text-align:right">Horas</th><th style="padding:5px;text-align:right">%</th></tr></thead>
+        <tbody>${porCurso.map(r=>`<tr style="border-bottom:1px solid var(--b2)"><td style="padding:5px">${esc(r.c.msp_residencia||r.c.nombre)}</td><td style="padding:5px;text-align:right">${r.ins}</td><td style="padding:5px;text-align:right">${_mspH(r.h)}</td><td style="padding:5px;text-align:right">${r.meta?(r.h/r.meta*100).toFixed(0)+" %":"—"}</td></tr>`).join("")}</tbody></table>`:'<div class="empty">Todavía no hay cursos del programa.</div>'}</div>
+    </div>
+    <div style="margin-top:18px"><div style="font-weight:700;font-size:12px;margin-bottom:6px">Participantes atrasados (${atrasados.length}) <span style="font-weight:400;color:var(--tx3)">— menos de ${_mspH(esperado)} h a hoy</span></div>
+      ${atrasados.length?`<div style="max-height:260px;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><tbody>${atrasados.slice(0,200).map(x=>`<tr style="border-bottom:1px solid var(--b2)"><td style="padding:4px">${esc(x.al.apellido||"")}, ${esc(x.al.nombre||"")}</td><td style="padding:4px;color:var(--tx3)">${esc(_mspCurso(x.curso)?.msp_residencia||_mspCurso(x.curso)?.nombre||"")}</td><td style="padding:4px;text-align:right">${_mspH(x.h)} h de ${_mspH(_msp.per.horas_periodo_participante)}</td></tr>`).join("")}</tbody></table></div>`:'<div style="font-size:12px;color:var(--tx3)">Nadie atrasado.</div>'}</div>`;
+}
+// ── Residencias (cursos del programa) ──
+function _mspTabCursos(){
+  const el=document.getElementById("msp-tab"),list=_mspCursosVisibles();
+  el.innerHTML=`
+    ${_mspEsAdmin()?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><button class="btn pri" onclick="mspNuevoCurso()">＋ Curso del programa</button><button class="btn" onclick="mspCursosVarios()">📋 Cargar varias residencias</button></div>`:""}
+    ${list.length?`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
+      <thead><tr style="color:var(--tx3);text-align:left;border-bottom:1px solid var(--b)"><th style="padding:6px">Curso</th><th style="padding:6px">Residencia</th><th style="padding:6px">Circuito</th><th style="padding:6px">Hospital</th><th style="padding:6px">Instructores</th><th style="padding:6px;text-align:right">Inscriptos</th><th style="padding:6px;text-align:right">Prácticas</th><th style="padding:6px"></th></tr></thead>
+      <tbody>${list.map(c=>{const ins=_msp.ins.filter(i=>i.curso_id===c.id).length,pr=_msp.clases.filter(x=>x.curso_id===c.id).length;
+        const inst=_msp.cins.filter(ci=>ci.curso_id===c.id).map(ci=>[ci.instructores?.nombre,ci.instructores?.apellido].filter(Boolean).join(" ")).join(", ");
+        return`<tr style="border-bottom:1px solid var(--b2)"><td style="padding:6px;font-weight:600">${esc(c.nombre)}</td><td style="padding:6px">${esc(c.msp_residencia||"—")}</td><td style="padding:6px">${esc(c.msp_circuito||"—")}</td><td style="padding:6px">${esc(c.msp_hospital||"—")}</td><td style="padding:6px;color:var(--tx3)">${esc(inst||"—")}</td><td style="padding:6px;text-align:right">${ins}</td><td style="padding:6px;text-align:right">${pr}</td>
+          <td style="padding:6px;white-space:nowrap">${_mspEsAdmin()?`<button class="btn sm" onclick="mspEditarCurso('${c.id}')">✎</button> `:""}${!_mspEsMin()?`<button class="btn sm" onclick="goPage('cursos',document.getElementById('nav-cursos'));setTimeout(()=>{if(typeof selectCurso==='function')selectCurso('${c.id}')},500)">Abrir en Cursos</button>`:""}</td></tr>`;}).join("")}</tbody></table></div>`
+      :'<div class="empty">No hay cursos del programa todavía. Cada residencia es un curso con línea «MSP / Convenio».</div>'}
+    <div style="font-size:11px;color:var(--tx3);margin-top:10px">Los contenidos, instructores y archivos de cada curso se manejan en Cursos como siempre; acá se controla lo del convenio.</div>`;
+}
+function _mspFormCurso(c){
+  const per=_msp.per;
+  return`<div style="font-size:14px;font-weight:700;margin-bottom:12px">${c?"Editar curso del programa":"Nuevo curso del programa"}</div>
+    <div class="form-grid-2">
+      <div class="fg form-full"><label class="fl">Nombre del curso *</label><input class="fi" id="mspc-nombre" value="${esc(c?.nombre||"")}" placeholder="Ej. Programa MSP — Residencia de Cirugía General"></div>
+      <div class="fg"><label class="fl">Residencia / especialidad *</label><input class="fi" id="mspc-res" value="${esc(c?.msp_residencia||"")}"></div>
+      <div class="fg"><label class="fl">Circuito</label><select class="fi sel" id="mspc-circ"><option value="residentes">Residentes</option><option value="especialistas"${c?.msp_circuito==="especialistas"?" selected":""}>Especialistas</option></select></div>
+      <div class="fg form-full"><label class="fl">Hospital</label><input class="fi" id="mspc-hosp" value="${esc(c?.msp_hospital||"")}"></div>
+    </div>
+    <div style="font-size:11px;color:var(--tx3);margin:6px 0 10px">Se crea con línea «MSP / Convenio», estado «En curso» y las fechas del período (${fmt(per.inicio)} → ${fmt(per.fin)}).</div>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" onclick="document.getElementById('modal-mspc').remove()">Cancelar</button><button class="btn pri" onclick="mspGuardarCurso('${c?.id||""}')">Guardar</button></div>`;
+}
+function mspNuevoCurso(){_buOv("modal-mspc",_mspFormCurso(null));}
+function mspEditarCurso(id){_buOv("modal-mspc",_mspFormCurso(_mspCurso(id)));}
+function _mspCursoBody(nombre,res,circ,hosp){
+  const p=_msp.per;
+  return{nombre,msp_residencia:res||null,msp_circuito:circ||"residentes",msp_hospital:hosp||null,linea_negocio:MSP_LINEA,estado:"En curso",tipo:"Práctico",modalidad:"Presencial",
+    fecha_inicio:p.inicio,fecha_fin:p.fin,tiene_clases:true,publicacion_aprobada:true,aprobado_para_publicar_por:loggedUser?.nombre||null,creado_por:loggedUser?.nombre||null,arancel:0};
+}
+async function mspGuardarCurso(id){
+  const v=k=>document.getElementById(k).value.trim();
+  const nombre=v("mspc-nombre"),res=v("mspc-res");
+  if(!nombre||!res){toast("Completá el nombre y la residencia","err");return;}
+  try{
+    if(id)await sb(`cursos?id=eq.${id}`,{method:"PATCH",body:JSON.stringify({nombre,msp_residencia:res,msp_circuito:v("mspc-circ"),msp_hospital:v("mspc-hosp")||null})});
+    else await sb("cursos",{method:"POST",body:JSON.stringify(_mspCursoBody(nombre,res,v("mspc-circ"),v("mspc-hosp")))});
+    document.getElementById("modal-mspc")?.remove();toast("✓ Curso guardado","ok");await loadMsp();
+  }catch(e){toast("Error: "+String(e.message||e).slice(0,120),"err");}
+}
+function mspCursosVarios(){
+  _buOv("modal-mspc",`<div style="font-size:14px;font-weight:700;margin-bottom:6px">📋 Cargar varias residencias</div>
+    <div style="font-size:12px;color:var(--tx3);margin-bottom:10px">Una por renglón: <b>Residencia ; hospital ; circuito</b> (hospital y circuito son opcionales; circuito «residentes» o «especialistas»). Se crea un curso «Programa MSP — Residencia de …» por renglón; las que ya existen se saltean.</div>
+    <textarea class="fta" id="mspc-lista" style="min-height:220px" placeholder="Cirugía General ; Hospital San Bernardo&#10;Clínica Médica ; Hospital del Milagro&#10;Pediatría ; Hospital Materno Infantil"></textarea>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button class="btn" onclick="document.getElementById('modal-mspc').remove()">Cancelar</button><button class="btn pri" onclick="mspGuardarCursosVarios()">Crear cursos</button></div>`);
+}
+async function mspGuardarCursosVarios(){
+  const filas=document.getElementById("mspc-lista").value.split(/\r?\n/).map(l=>l.split(";").map(x=>x.trim())).filter(f=>f[0]);
+  if(!filas.length){toast("Escribí al menos una residencia","err");return;}
+  const ya=new Set(_msp.cursos.map(c=>_mspNorm(c.msp_residencia)));
+  const nuevos=filas.filter(f=>!ya.has(_mspNorm(f[0])));
+  if(!nuevos.length){toast("Todas esas residencias ya tienen curso","inf");return;}
+  if(!confirm(`Se van a crear ${nuevos.length} curso${nuevos.length===1?"":"s"} del programa (${filas.length-nuevos.length} ya existían). ¿Seguimos?`))return;
+  try{
+    const body=nuevos.map(f=>_mspCursoBody(`Programa MSP — Residencia de ${f[0]}`,f[0],/espec/i.test(f[2]||"")?"especialistas":"residentes",f[1]||null));
+    await sb("cursos",{method:"POST",body:JSON.stringify(body)});
+    document.getElementById("modal-mspc")?.remove();toast(`✓ ${nuevos.length} curso${nuevos.length===1?"":"s"} creado${nuevos.length===1?"":"s"}`,"ok");await loadMsp();
+  }catch(e){toast("Error: "+String(e.message||e).slice(0,120),"err");}
+}
+// ── Padrón (residentes y especialistas inscriptos en los cursos del programa) ──
+function _mspTabPadron(){
+  const el=document.getElementById("msp-tab"),hoy=today(),cursosV=_mspCursosVisibles(),ids=new Set(cursosV.map(c=>c.id));
+  const q=_mspNorm(_msp.q);
+  const filas=_msp.ins.filter(i=>ids.has(i.curso_id)&&i.alumnos&&(!_msp.fCurso||i.curso_id===_msp.fCurso))
+    .filter(i=>!q||_mspNorm(`${i.alumnos.apellido} ${i.alumnos.nombre} ${i.alumnos.dni} ${i.alumnos.msp_hospital}`).includes(q))
+    .sort((a,b)=>String(a.alumnos.apellido).localeCompare(String(b.alumnos.apellido)));
+  const tope=+_msp.per.horas_periodo_participante||24;
+  el.innerHTML=`
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+      <select class="fi sel" style="max-width:260px" onchange="_msp.fCurso=this.value;_mspTabPadron()"><option value="">Todas las residencias</option>${cursosV.map(c=>`<option value="${c.id}"${_msp.fCurso===c.id?" selected":""}>${esc(c.msp_residencia||c.nombre)}</option>`).join("")}</select>
+      <input class="fi" style="max-width:230px" placeholder="Buscar apellido, DNI u hospital…" value="${esc(_msp.q)}" oninput="_msp.q=this.value;clearTimeout(window._mspQT);window._mspQT=setTimeout(()=>{_mspTabPadron();const i=document.querySelector('#msp-tab input.fi');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}},250)">
+      <span style="flex:1"></span>
+      ${_mspEsAdmin()?`<button class="btn" onclick="mspImportarPadron()">📥 Importar Excel</button><button class="btn pri" onclick="mspNuevoParticipante()">＋ Participante</button>`:""}
+    </div>
+    <div style="font-size:12px;color:var(--tx3);margin-bottom:8px">${filas.length} participante${filas.length===1?"":"s"}</div>
+    ${filas.length?`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
+      <thead><tr style="color:var(--tx3);text-align:left;border-bottom:1px solid var(--b)"><th style="padding:6px">Apellido y nombre</th><th style="padding:6px">DNI</th><th style="padding:6px">Tipo</th><th style="padding:6px">Residencia</th><th style="padding:6px">Año</th><th style="padding:6px">Hospital</th><th style="padding:6px">Padrón</th><th style="padding:6px;text-align:right">Horas</th><th style="padding:6px"></th></tr></thead>
+      <tbody>${filas.map(i=>{const a=i.alumnos,h=_mspHorasAlumno(a.id),baja=a.msp_baja&&a.msp_baja<=hoy;
+        return`<tr style="border-bottom:1px solid var(--b2);${baja?"opacity:.55":""}"><td style="padding:6px;font-weight:600">${esc(a.apellido||"")}, ${esc(a.nombre||"")}</td><td style="padding:6px">${esc(a.dni||"")}</td><td style="padding:6px">${esc(a.msp_tipo||"residente")}</td><td style="padding:6px">${esc(_mspCurso(i.curso_id)?.msp_residencia||"")}</td><td style="padding:6px">${esc(a.msp_anio||"")}</td><td style="padding:6px">${esc(a.msp_hospital||"")}</td>
+          <td style="padding:6px;color:var(--tx3)">${a.msp_alta?"alta "+fmt(a.msp_alta):""}${baja?" · baja "+fmt(a.msp_baja):""}</td>
+          <td style="padding:6px;text-align:right;${h>=tope?"color:var(--gr);font-weight:700":""}">${_mspH(h)} / ${tope}</td>
+          <td style="padding:6px">${_mspEsAdmin()?`<button class="btn sm" onclick="mspEditarParticipante('${a.id}','${i.curso_id}')">✎</button>`:""}</td></tr>`;}).join("")}</tbody></table></div>`
+      :'<div class="empty">No hay participantes cargados.</div>'}`;
+}
+function _mspFormParticipante(a,cursoId){
+  const cs=_msp.cursos;
+  return`<div style="font-size:14px;font-weight:700;margin-bottom:12px">${a?"Editar participante":"Nuevo participante del programa"}</div>
+    <input type="hidden" id="mspp-id" value="${a?.id||""}">
+    <div class="form-grid-2">
+      <div class="fg"><label class="fl">Apellido *</label><input class="fi" id="mspp-apellido" value="${esc(a?.apellido||"")}"></div>
+      <div class="fg"><label class="fl">Nombre *</label><input class="fi" id="mspp-nombre" value="${esc(a?.nombre||"")}"></div>
+      <div class="fg"><label class="fl">DNI *</label><input class="fi" id="mspp-dni" value="${esc(a?.dni||"")}"></div>
+      <div class="fg"><label class="fl">Tipo</label><select class="fi sel" id="mspp-tipo"><option value="residente">Residente</option><option value="especialista"${a?.msp_tipo==="especialista"?" selected":""}>Profesional especialista</option></select></div>
+      <div class="fg form-full"><label class="fl">Curso / residencia *</label><select class="fi sel" id="mspp-curso" ${a?"disabled":""}>${cs.map(c=>`<option value="${c.id}"${c.id===cursoId?" selected":""}>${esc(c.msp_residencia||c.nombre)}</option>`).join("")}</select></div>
+      <div class="fg"><label class="fl">Año (R1–R4)</label><input class="fi" id="mspp-anio" value="${esc(a?.msp_anio||"")}" placeholder="R1"></div>
+      <div class="fg"><label class="fl">Hospital</label><input class="fi" id="mspp-hosp" value="${esc(a?.msp_hospital||_mspCurso(cursoId)?.msp_hospital||"")}"></div>
+      <div class="fg"><label class="fl">Email</label><input class="fi" id="mspp-email" value="${esc(a?.email||"")}"></div>
+      <div class="fg"><label class="fl">Teléfono</label><input class="fi" id="mspp-tel" value="${esc(a?.telefono||"")}"></div>
+      <div class="fg"><label class="fl">Alta en el padrón</label><input class="fi" type="date" id="mspp-alta" value="${esc(a?.msp_alta||_msp.per.inicio)}"></div>
+      <div class="fg"><label class="fl">Baja del padrón</label><input class="fi" type="date" id="mspp-baja" value="${esc(a?.msp_baja||"")}"></div>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button class="btn" onclick="document.getElementById('modal-mspp').remove()">Cancelar</button><button class="btn pri" onclick="mspGuardarParticipante()">Guardar</button></div>`;
+}
+function mspNuevoParticipante(){if(!_msp.cursos.length){toast("Primero creá los cursos de las residencias","err");return;}_buOv("modal-mspp",_mspFormParticipante(null,_msp.fCurso||_msp.cursos[0].id));}
+function mspEditarParticipante(aid,cid){_buOv("modal-mspp",_mspFormParticipante(_mspAlumno(aid),cid));}
+async function _mspUpsertParticipante(d,cursoId){
+  // Reutiliza el alumno si ya existe con ese DNI (un residente es un alumno más del panel)
+  let al=null;const dni=String(d.dni||"").replace(/\D/g,"");
+  if(dni){const r=await sb(`alumnos?dni=eq.${encodeURIComponent(dni)}&select=id&limit=1`).catch(()=>[]);al=r[0]||null;}
+  const datos={nombre:d.nombre,apellido:d.apellido,dni:dni||null,email:d.email||null,telefono:d.telefono||null,msp_tipo:d.tipo||"residente",msp_residencia:d.residencia||null,msp_anio:d.anio||null,msp_hospital:d.hospital||null,msp_alta:d.alta||_msp.per.inicio,msp_baja:d.baja||null,institucion:d.hospital||null};
+  if(al)await sb(`alumnos?id=eq.${al.id}`,{method:"PATCH",body:JSON.stringify(datos)});
+  else{const [n]=await sb("alumnos",{method:"POST",body:JSON.stringify(datos)});al=n;}
+  const ya=await sb(`inscripciones?alumno_id=eq.${al.id}&curso_id=eq.${cursoId}&select=id`).catch(()=>[]);
+  if(!ya.length)await sb("inscripciones",{method:"POST",body:JSON.stringify({alumno_id:al.id,curso_id:cursoId,estado:"Inscripto",fecha_inscripcion:today(),monto_pagado:0})});
+  return al;
+}
+async function mspGuardarParticipante(){
+  const v=k=>document.getElementById(k).value.trim();const id=v("mspp-id");
+  const d={apellido:v("mspp-apellido"),nombre:v("mspp-nombre"),dni:v("mspp-dni"),tipo:v("mspp-tipo"),anio:v("mspp-anio"),hospital:v("mspp-hosp"),email:v("mspp-email"),telefono:v("mspp-tel"),alta:v("mspp-alta"),baja:v("mspp-baja")};
+  if(!d.apellido||!d.nombre||!d.dni){toast("Completá apellido, nombre y DNI","err");return;}
+  const cursoId=v("mspp-curso");d.residencia=_mspCurso(cursoId)?.msp_residencia||"";
+  try{
+    if(id)await sb(`alumnos?id=eq.${id}`,{method:"PATCH",body:JSON.stringify({apellido:d.apellido,nombre:d.nombre,dni:d.dni.replace(/\D/g,""),email:d.email||null,telefono:d.telefono||null,msp_tipo:d.tipo,msp_anio:d.anio||null,msp_hospital:d.hospital||null,msp_alta:d.alta||null,msp_baja:d.baja||null})});
+    else await _mspUpsertParticipante(d,cursoId);
+    document.getElementById("modal-mspp")?.remove();toast("✓ Participante guardado","ok");await loadMsp();
+  }catch(e){toast("Error: "+String(e.message||e).slice(0,120),"err");}
+}
+// Importador de padrón (Excel genérico): reconoce las columnas por nombre y muestra una vista previa
+let _mspImp=[];
+function mspImportarPadron(){
+  _buOv("modal-mspi",`<div style="font-size:14px;font-weight:700;margin-bottom:6px">📥 Importar padrón (Excel)</div>
+    <div style="font-size:12px;color:var(--tx3);margin-bottom:10px">Columnas que se reconocen (en cualquier orden): <b>apellido, nombre, dni, residencia</b> (o especialidad), año, hospital, tipo (residente / especialista), email, teléfono, alta. La residencia tiene que coincidir con un curso del programa. Si el DNI ya existe, se actualiza.</div>
+    <input type="file" accept=".xlsx,.xls,.csv" onchange="mspLeerPadron(this)">
+    <div id="mspi-prev" style="margin-top:12px"></div>`);
+}
+async function mspLeerPadron(inp){
+  const f=inp.files[0];if(!f)return;
+  try{
+    await _paqLib("xlsx");
+    const wb=XLSX.read(await f.arrayBuffer(),{type:"array"});
+    const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:""});
+    const col=(r,...ks)=>{const key=Object.keys(r).find(k=>ks.some(x=>_mspNorm(k).includes(x)));return key?String(r[key]).trim():"";};
+    const porRes=new Map(_msp.cursos.map(c=>[_mspNorm(c.msp_residencia),c]));
+    _mspImp=rows.map(r=>{
+      const d={apellido:col(r,"apellido"),nombre:col(r,"nombre"),dni:col(r,"dni","documento").replace(/\D/g,""),residencia:col(r,"residencia","especialidad"),anio:col(r,"ano","año","anio"),hospital:col(r,"hospital","efector"),tipo:/espec/i.test(col(r,"tipo"))?"especialista":"residente",email:col(r,"mail"),telefono:col(r,"tel","celular"),alta:""};
+      const c=porRes.get(_mspNorm(d.residencia));d.cursoId=c?.id||"";
+      d.error=!d.apellido||!d.nombre?"falta nombre":!d.dni?"falta DNI":!c?"residencia sin curso":"";
+      return d;});
+    const ok=_mspImp.filter(d=>!d.error).length;
+    document.getElementById("mspi-prev").innerHTML=`<div style="font-size:12px;margin-bottom:6px"><b>${ok}</b> listos para importar · ${_mspImp.length-ok} con problemas</div>
+      <div style="max-height:320px;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:11px"><tbody>${_mspImp.map(d=>`<tr style="border-bottom:1px solid var(--b2);${d.error?"color:#EF4444":""}"><td style="padding:3px">${esc(d.apellido)}, ${esc(d.nombre)}</td><td style="padding:3px">${esc(d.dni)}</td><td style="padding:3px">${esc(d.residencia)}</td><td style="padding:3px">${esc(d.hospital)}</td><td style="padding:3px">${esc(d.error||"✓")}</td></tr>`).join("")}</tbody></table></div>
+      <div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn pri" ${ok?"":"disabled"} onclick="mspConfirmarPadron()">Importar ${ok}</button></div>`;
+  }catch(e){toast("No se pudo leer el archivo: "+String(e.message||e).slice(0,100),"err");}
+}
+async function mspConfirmarPadron(){
+  const lista=_mspImp.filter(d=>!d.error);let n=0,err=0;
+  for(const d of lista){try{await _mspUpsertParticipante(d,d.cursoId);n++;}catch(_){err++;}}
+  document.getElementById("modal-mspi")?.remove();toast(`✓ ${n} participante${n===1?"":"s"} importado${n===1?"":"s"}${err?` · ${err} con error`:""}`,err?"err":"ok");await loadMsp();
+}
+// ── Prácticas y asistencia ──
+function _mspTabPracticas(){
+  const el=document.getElementById("msp-tab"),cursosV=_mspCursosVisibles(),ids=new Set(cursosV.map(c=>c.id));
+  const meses=_mspMeses();
+  const cl=_msp.clases.filter(c=>ids.has(c.curso_id)&&(!_msp.fCurso||c.curso_id===_msp.fCurso)&&(!_msp.mes||String(c.fecha||"").startsWith(_msp.mes))).sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha)));
+  el.innerHTML=`
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+      <select class="fi sel" style="max-width:150px" onchange="_msp.mes=this.value;_mspTabPracticas()"><option value="">Todos los meses</option>${meses.map(m=>`<option value="${m}"${_msp.mes===m?" selected":""}>${_mspMesLabel(m)}</option>`).join("")}</select>
+      <select class="fi sel" style="max-width:260px" onchange="_msp.fCurso=this.value;_mspTabPracticas()"><option value="">Todas las residencias</option>${cursosV.map(c=>`<option value="${c.id}"${_msp.fCurso===c.id?" selected":""}>${esc(c.msp_residencia||c.nombre)}</option>`).join("")}</select>
+      <span style="flex:1"></span>
+      ${_mspPuedeEditar()&&cursosV.length?`<button class="btn pri" onclick="mspNuevaPractica()">＋ Práctica</button>`:""}
+    </div>
+    ${cl.length?`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
+      <thead><tr style="color:var(--tx3);text-align:left;border-bottom:1px solid var(--b)"><th style="padding:6px">Fecha</th><th style="padding:6px">Residencia</th><th style="padding:6px">Práctica / módulo</th><th style="padding:6px">Nivel</th><th style="padding:6px;text-align:right">Presentes</th><th style="padding:6px;text-align:right">Horas</th><th style="padding:6px">Instructor</th><th style="padding:6px"></th></tr></thead>
+      <tbody>${cl.map(c=>{const as=_msp.asis.filter(a=>a.clase_id===c.id),pres=as.filter(a=>a.presente).length,ins=_msp.ins.filter(i=>i.curso_id===c.id).length,h=as.reduce((t,a)=>t+_mspCuentaHoras(a),0);
+        return`<tr style="border-bottom:1px solid var(--b2)"><td style="padding:6px;white-space:nowrap">${fmt(c.fecha)}${c.hora_inicio?` <span style="color:var(--tx3)">${String(c.hora_inicio).slice(0,5)}–${String(c.hora_fin||"").slice(0,5)}</span>`:""}</td>
+          <td style="padding:6px">${esc(_mspCurso(c.curso_id)?.msp_residencia||"")}</td><td style="padding:6px"><div style="font-weight:600">${esc(c.nombre)}</div><div style="color:var(--tx3);font-size:11px">${esc(c.modulo||"")}${c.sede?" · "+esc(c.sede):""}</div></td>
+          <td style="padding:6px">${c.nivel_simulacion||"—"}</td><td style="padding:6px;text-align:right">${pres} / ${ins}</td><td style="padding:6px;text-align:right">${_mspH(h)}</td>
+          <td style="padding:6px">${c.certificada_en?`<span style="color:var(--gr);font-weight:700">✓ certificada</span><div style="font-size:10px;color:var(--tx3)">${esc(c.certificada_por||"")}</div>`:`<span style="color:#D97706">pendiente</span>`}</td>
+          <td style="padding:6px"><button class="btn sm" onclick="mspAsistencia('${c.id}')">${_mspPuedeEditar()&&!c.certificada_en?"📝 Asistencia":"Ver"}</button></td></tr>`;}).join("")}</tbody></table></div>`
+      :'<div class="empty">No hay prácticas en este filtro.</div>'}`;
+}
+function mspNuevaPractica(){
+  const cs=_mspCursosVisibles(),per=_msp.per;
+  _buOv("modal-mspc",`<div style="font-size:14px;font-weight:700;margin-bottom:12px">Nueva práctica</div>
+    <div class="form-grid-2">
+      <div class="fg form-full"><label class="fl">Curso / residencia *</label><select class="fi sel" id="mspk-curso">${cs.map(c=>`<option value="${c.id}"${c.id===_msp.fCurso?" selected":""}>${esc(c.msp_residencia||c.nombre)}</option>`).join("")}</select></div>
+      <div class="fg form-full"><label class="fl">Nombre de la práctica *</label><input class="fi" id="mspk-nombre" placeholder="Ej. Acceso vascular guiado por ecografía"></div>
+      <div class="fg"><label class="fl">Fecha *</label><input class="fi" type="date" id="mspk-fecha" value="${today()<per.inicio?per.inicio:today()}" min="${per.inicio}" max="${per.fin}"></div>
+      <div class="fg"><label class="fl">Nivel de simulación (1–7)</label><input class="fi" type="number" min="1" max="7" id="mspk-nivel"></div>
+      <div class="fg"><label class="fl">Hora inicio *</label><input class="fi" type="time" id="mspk-ini" value="08:00"></div>
+      <div class="fg"><label class="fl">Hora fin *</label><input class="fi" type="time" id="mspk-fin" value="12:00"></div>
+      <div class="fg"><label class="fl">Módulo</label><input class="fi" id="mspk-modulo" placeholder="Ej. E3 Vía aérea"></div>
+      <div class="fg"><label class="fl">Sede</label><input class="fi" id="mspk-sede" placeholder="España 1440"></div>
+      <div class="fg form-full"><label class="fl">Estación / escenario</label><input class="fi" id="mspk-est"></div>
+    </div>
+    <div style="font-size:11px;color:var(--tx3);margin:6px 0 10px">La práctica se agrega a las clases del curso. Un participante no puede repetir un módulo ya cursado.</div>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" onclick="document.getElementById('modal-mspc').remove()">Cancelar</button><button class="btn pri" onclick="mspGuardarPractica()">Crear y tomar asistencia</button></div>`);
+}
+async function mspGuardarPractica(){
+  const v=k=>document.getElementById(k).value.trim();
+  const d={curso_id:v("mspk-curso"),nombre:v("mspk-nombre"),fecha:v("mspk-fecha"),hora_inicio:v("mspk-ini"),hora_fin:v("mspk-fin"),modulo:v("mspk-modulo")||null,sede:v("mspk-sede")||null,estacion:v("mspk-est")||null,nivel_simulacion:parseInt(v("mspk-nivel"),10)||null};
+  if(!d.curso_id||!d.nombre||!d.fecha){toast("Completá curso, nombre y fecha","err");return;}
+  if(_mspHorasEntre(d.hora_inicio,d.hora_fin)<=0){toast("La hora de fin tiene que ser posterior a la de inicio","err");return;}
+  d.duracion_min=Math.round(_mspHorasEntre(d.hora_inicio,d.hora_fin)*60);
+  d.orden=_msp.clases.filter(c=>c.curso_id===d.curso_id).length+1;
+  try{const [n]=await sb("curso_clases",{method:"POST",body:JSON.stringify(d)});document.getElementById("modal-mspc")?.remove();await loadMsp();_msp.tab="practicas";renderMsp();if(n?.id)mspAsistencia(n.id);}
+  catch(e){toast("Error: "+String(e.message||e).slice(0,120),"err");}
+}
+// Planilla de asistencia de una práctica: el instructor marca presentes, horario y participación efectiva
+let _mspAs={clase:null,filas:[]};
+function mspAsistencia(claseId){
+  const c=_msp.clases.find(x=>x.id===claseId);if(!c)return;
+  const tope=+_msp.per.horas_periodo_participante||24,hc=_mspHorasClase(c);
+  const ins=_msp.ins.filter(i=>i.curso_id===c.curso_id&&i.alumnos).sort((a,b)=>String(a.alumnos.apellido).localeCompare(String(b.alumnos.apellido)));
+  _mspAs={clase:c,filas:ins.map(i=>{const a=_msp.asis.find(x=>x.clase_id===c.id&&x.alumno_id===i.alumno_id);
+    const otras=_mspHorasAlumno(i.alumno_id,c.id);
+    const repite=c.modulo&&_msp.asis.some(x=>x.alumno_id===i.alumno_id&&x.clase_id!==c.id&&_mspCuentaHoras(x)>0&&_mspNorm(_msp.clases.find(k=>k.id===x.clase_id)?.modulo)===_mspNorm(c.modulo));
+    return{al:i.alumnos,id:a?.id||null,presente:!!a?.presente,ingreso:(a?.ingreso||c.hora_inicio||"").slice(0,5),egreso:(a?.egreso||c.hora_fin||"").slice(0,5),efectiva:a?a.participacion_efectiva!==false:true,motivo:a?.motivo_ausencia||"",otras,repite,padron:_mspEnPadron(i.alumnos,c.fecha),tope};})};
+  const editable=_mspPuedeEditar()&&!c.certificada_en;
+  _buOv("modal-mspa",`<div style="max-width:100%">
+    <div style="font-size:14px;font-weight:700">${esc(c.nombre)}</div>
+    <div style="font-size:12px;color:var(--tx3);margin-bottom:10px">${esc(_mspCurso(c.curso_id)?.msp_residencia||"")} · ${fmt(c.fecha)} · ${String(c.hora_inicio||"").slice(0,5)}–${String(c.hora_fin||"").slice(0,5)} (${_mspH(hc)} h)${c.modulo?" · módulo "+esc(c.modulo):""}${c.nivel_simulacion?" · nivel "+c.nivel_simulacion:""}</div>
+    ${c.certificada_en?`<div style="background:#10B98122;border:1px solid #10B981;border-radius:var(--r);padding:8px 10px;font-size:12px;margin-bottom:10px">✓ Certificada por ${esc(c.certificada_por||"")} el ${fmt(String(c.certificada_en).slice(0,10))}. ${_mspEsAdmin()?`<button class="btn sm" onclick="mspReabrirPractica('${c.id}')">Reabrir</button>`:""}</div>`:""}
+    ${editable?`<div style="display:flex;gap:8px;margin-bottom:8px"><button class="btn sm" onclick="_mspAs.filas.forEach(f=>{if(f.padron&&!f.repite)f.presente=true});_mspRenderAsis()">Marcar todos presentes</button></div>`:""}
+    <div id="mspa-tabla"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap">
+      <button class="btn" onclick="document.getElementById('modal-mspa').remove()">Cerrar</button>
+      ${editable?`<button class="btn" onclick="mspGuardarAsistencia(false)">💾 Guardar</button><button class="btn pri" onclick="mspGuardarAsistencia(true)">✅ Guardar y certificar la práctica</button>`:""}
+    </div></div>`);
+  document.querySelector("#modal-mspa > div").style.maxWidth="900px";
+  _mspRenderAsis();
+}
+function _mspRenderAsis(){
+  const c=_mspAs.clase,editable=_mspPuedeEditar()&&!c.certificada_en,el=document.getElementById("mspa-tabla");if(!el)return;
+  if(!_mspAs.filas.length){el.innerHTML='<div class="empty">Este curso no tiene participantes inscriptos.</div>';return;}
+  el.innerHTML=`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
+    <thead><tr style="color:var(--tx3);text-align:left;border-bottom:1px solid var(--b)"><th style="padding:5px">Presente</th><th style="padding:5px">Participante</th><th style="padding:5px">Ingreso</th><th style="padding:5px">Egreso</th><th style="padding:5px">Participación efectiva</th><th style="padding:5px;text-align:right">Horas</th><th style="padding:5px">Acumulado</th><th style="padding:5px">Motivo de ausencia / aviso</th></tr></thead>
+    <tbody>${_mspAs.filas.map((f,i)=>{
+      const h=f.presente&&f.efectiva?_mspHorasEntre(f.ingreso,f.egreso):0,acum=f.otras+h,excede=acum>f.tope+0.001;
+      const bloq=!f.padron||f.repite,dis=!editable?"disabled":"";
+      const aviso=!f.padron?"⛔ fuera del padrón en esta fecha":f.repite?"⛔ ya cursó este módulo":excede?`⛔ supera ${f.tope} h`:"";
+      return`<tr style="border-bottom:1px solid var(--b2);${bloq?"opacity:.6":""}">
+        <td style="padding:5px"><input type="checkbox" ${f.presente?"checked":""} ${dis} ${bloq?"disabled":""} onchange="_mspAs.filas[${i}].presente=this.checked;_mspRenderAsis()"></td>
+        <td style="padding:5px;font-weight:600">${esc(f.al.apellido||"")}, ${esc(f.al.nombre||"")}<div style="font-weight:400;color:var(--tx3);font-size:10px">${esc(f.al.msp_anio||"")} ${esc(f.al.dni||"")}</div></td>
+        <td style="padding:5px"><input class="fi" type="time" style="max-width:100px" value="${esc(f.ingreso)}" ${dis} onchange="_mspAs.filas[${i}].ingreso=this.value;_mspRenderAsis()"></td>
+        <td style="padding:5px"><input class="fi" type="time" style="max-width:100px" value="${esc(f.egreso)}" ${dis} onchange="_mspAs.filas[${i}].egreso=this.value;_mspRenderAsis()"></td>
+        <td style="padding:5px"><input type="checkbox" ${f.efectiva?"checked":""} ${dis} onchange="_mspAs.filas[${i}].efectiva=this.checked;_mspRenderAsis()"></td>
+        <td style="padding:5px;text-align:right">${_mspH(h)}</td>
+        <td style="padding:5px;${excede?"color:#EF4444;font-weight:700":""}">${_mspH(acum)} / ${f.tope}</td>
+        <td style="padding:5px">${aviso?`<span style="color:#EF4444;font-size:11px">${aviso}</span>`:(!f.presente?`<input class="fi" style="min-width:140px" placeholder="Motivo" value="${esc(f.motivo)}" ${dis} oninput="_mspAs.filas[${i}].motivo=this.value">`:"")}</td></tr>`;}).join("")}</tbody></table></div>
+    <div style="font-size:11px;color:var(--tx3);margin-top:6px">Las horas solo cuentan con participación efectiva y dentro del padrón. Tope: ${_msp.per.horas_periodo_participante} h por participante en el período.</div>`;
+}
+async function mspGuardarAsistencia(certificar){
+  const c=_mspAs.clase;
+  const malos=_mspAs.filas.filter(f=>f.presente&&f.efectiva&&f.otras+_mspHorasEntre(f.ingreso,f.egreso)>f.tope+0.001);
+  if(malos.length){toast(`${malos.length} participante${malos.length===1?" supera":"s superan"} el tope de ${_msp.per.horas_periodo_participante} h: ajustá el horario`,"err");return;}
+  if(_mspAs.filas.some(f=>f.presente&&(!f.padron||f.repite))){toast("Hay participantes marcados que no pueden contar (fuera del padrón o módulo repetido)","err");return;}
+  if(_mspAs.filas.some(f=>f.presente&&_mspHorasEntre(f.ingreso,f.egreso)<=0)){toast("Revisá ingreso y egreso de los presentes","err");return;}
+  if(certificar&&!confirm("Al certificar, la práctica queda cerrada y cuenta para el certificado mensual. ¿Certificar?"))return;
+  const body=_mspAs.filas.map(f=>({clase_id:c.id,curso_id:c.curso_id,alumno_id:f.al.id,presente:f.presente,ingreso:f.presente?f.ingreso||null:null,egreso:f.presente?f.egreso||null:null,
+    horas_efectivas:f.presente&&f.efectiva?_mspHorasEntre(f.ingreso,f.egreso):0,participacion_efectiva:f.efectiva,motivo_ausencia:f.presente?null:(f.motivo||null),metodo:"instructor",marcado_por:loggedUser?.nombre||null,marcado_en:new Date().toISOString()}));
+  try{
+    await sb("clase_asistencia?on_conflict=clase_id,alumno_id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=representation"},body:JSON.stringify(body)});
+    if(certificar)await sb(`curso_clases?id=eq.${c.id}`,{method:"PATCH",body:JSON.stringify({certificada_por:loggedUser?.nombre||null,certificada_en:new Date().toISOString()})});
+    document.getElementById("modal-mspa")?.remove();toast(certificar?"✓ Asistencia guardada y práctica certificada":"✓ Asistencia guardada","ok");await loadMsp();
+  }catch(e){toast("Error al guardar: "+String(e.message||e).slice(0,120),"err");}
+}
+async function mspReabrirPractica(id){
+  if(!confirm("¿Reabrir la práctica? Se quita la certificación del instructor."))return;
+  try{await sb(`curso_clases?id=eq.${id}`,{method:"PATCH",body:JSON.stringify({certificada_por:null,certificada_en:null})});document.getElementById("modal-mspa")?.remove();await loadMsp();mspAsistencia(id);}
+  catch(e){toast("Error: "+String(e.message||e).slice(0,120),"err");}
+}
+// ── Validaciones del mes (3 niveles, un solo informe) ──
+function _mspValUlt(nivel,cursoId,mes){return _msp.vals.find(v=>v.nivel===nivel&&v.mes===mes&&(cursoId?v.curso_id===cursoId:!v.curso_id))||null;}
+function _mspNivelCurso(c){return c.msp_circuito==="especialistas"?"hospital":"jefatura";}
+function _mspPuedeValidar(nivel,c){
+  if(_mspEsAdmin())return true;
+  if(!_mspEsMin()||loggedUser.msp_nivel!==nivel)return false;
+  const alc=(loggedUser.msp_alcance||[]).map(_mspNorm).filter(Boolean);
+  if(!alc.length||nivel==="secretaria"||!c)return true;
+  return alc.includes(_mspNorm(c.msp_residencia))||alc.includes(_mspNorm(c.msp_hospital));
+}
+function _mspValCelda(nivel,c,mes){
+  const v=_mspValUlt(nivel,c?.id||null,mes);
+  const est=v?(v.estado==="aprobado"?`<span style="color:var(--gr);font-weight:700">✓ aprobado</span>`:`<span style="color:#EF4444;font-weight:700">observado</span>`)+`<div style="font-size:10px;color:var(--tx3)">${esc(v.usuario_nombre||"")} · ${fmt(String(v.created_at).slice(0,10))}</div>${v.comentario?`<div style="font-size:10px;color:var(--tx2)">${esc(v.comentario)}</div>`:""}`:`<span style="color:var(--tx3)">pendiente</span>`;
+  const btn=_mspPuedeValidar(nivel,c)?`<div style="margin-top:3px"><button class="btn sm" onclick="mspValidar('${nivel}','${c?.id||""}','aprobado')">Aprobar</button> <button class="btn sm" onclick="mspValidar('${nivel}','${c?.id||""}','observado')">Observar</button></div>`:"";
+  return est+btn;
+}
+function _mspTabValidaciones(){
+  const el=document.getElementById("msp-tab"),mes=_msp.mes||_mspMesActual(),meses=_mspMeses();
+  const cs=_mspCursosVisibles();
+  const sec=_mspValUlt("secretaria",null,mes);
+  el.innerHTML=`
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+      <select class="fi sel" style="max-width:150px" onchange="_msp.mes=this.value;_mspTabValidaciones()">${meses.map(m=>`<option value="${m}"${mes===m?" selected":""}>${_mspMesLabel(m)}</option>`).join("")}</select>
+      <span style="font-size:12px;color:var(--tx3)">Cada instructor certifica sus prácticas · la jefatura valida a los residentes · las autoridades del hospital validan a los especialistas · la secretaría valida todo el mes.</span>
+    </div>
+    <div style="background:var(--surf2);border:1px solid var(--b);border-radius:var(--r);padding:10px 12px;margin-bottom:14px;display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+      <div style="font-weight:700">Secretaría del Ministerio — ${_mspMesLabel(mes)}</div><div>${_mspValCelda("secretaria",null,mes)}</div>
+    </div>
+    ${cs.length?`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
+      <thead><tr style="color:var(--tx3);text-align:left;border-bottom:1px solid var(--b)"><th style="padding:6px">Residencia / curso</th><th style="padding:6px;text-align:right">Prácticas</th><th style="padding:6px;text-align:right">Horas</th><th style="padding:6px">Instructores</th><th style="padding:6px">Jefatura / hospital</th></tr></thead>
+      <tbody>${cs.map(c=>{const cl=_msp.clases.filter(x=>x.curso_id===c.id&&String(x.fecha||"").startsWith(mes)),cert=cl.filter(x=>x.certificada_en).length;
+        const ids=new Set(cl.map(x=>x.id)),h=_msp.asis.filter(a=>ids.has(a.clase_id)).reduce((t,a)=>t+_mspCuentaHoras(a),0);const nv=_mspNivelCurso(c);
+        return`<tr style="border-bottom:1px solid var(--b2);vertical-align:top"><td style="padding:6px;font-weight:600">${esc(c.msp_residencia||c.nombre)}<div style="font-weight:400;color:var(--tx3);font-size:11px">${esc(c.msp_hospital||"")}</div></td>
+          <td style="padding:6px;text-align:right">${cl.length}</td><td style="padding:6px;text-align:right">${_mspH(h)}</td>
+          <td style="padding:6px">${cl.length?(cert===cl.length?`<span style="color:var(--gr);font-weight:700">✓ ${cert}/${cl.length} certificadas</span>`:`<span style="color:#D97706">${cert}/${cl.length} certificadas</span>`):'<span style="color:var(--tx3)">sin prácticas</span>'}</td>
+          <td style="padding:6px"><div style="font-size:10px;color:var(--tx3)">${MSP_NIVELES[nv]}</div>${_mspValCelda(nv,c,mes)}</td></tr>`;}).join("")}</tbody></table></div>`:'<div class="empty">No hay cursos del programa.</div>'}`;
+}
+async function mspValidar(nivel,cursoId,estado){
+  const mes=_msp.mes||_mspMesActual(),c=cursoId?_mspCurso(cursoId):null;
+  let comentario=null;
+  if(estado==="observado"){comentario=prompt("¿Qué se observa? (vuelve a la coordinación para corregir)");if(!comentario)return;}
+  else if(!confirm(`¿Aprobar ${c?`«${c.msp_residencia||c.nombre}»`:"todo el programa"} de ${_mspMesLabel(mes)} como ${MSP_NIVELES[nivel]}?`))return;
+  if(_mspEsAdmin()&&!_mspEsMin())comentario=[comentario,`registrada por la coordinación (${loggedUser?.nombre||""})`].filter(Boolean).join(" · ");
+  try{
+    await sb("msp_validaciones",{method:"POST",body:JSON.stringify({periodo_id:_msp.per.id,mes,curso_id:cursoId||null,nivel,estado,comentario,usuario_id:loggedUser?.id||null,usuario_nombre:loggedUser?.nombre||null})});
+    toast(estado==="aprobado"?"✓ Validación registrada":"Observación registrada","ok");await loadMsp();
+  }catch(e){toast("Error: "+String(e.message||e).slice(0,120),"err");}
+}
 // ── SALDOS POR RUBRO: cada cuenta del balance contra su registro de respaldo (pedido de los contadores, reunión 12/11/2026) ──
 // Libros = asientos activos del ejercicio hasta la fecha de corte. Respaldo = el registro operativo del panel
 // (caja, extracto del banco, cartera de cheques, cronograma de préstamos, comprobantes, facturas emitidas, bienes de uso).
