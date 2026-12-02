@@ -12,7 +12,31 @@ const EQUIPO: Record<string, string> = {
   "335d872b-594c-81e8-9623-00023e80a236": "Amparo",
 };
 
+// Quién puede dispararla: una tarea programada con el header x-cron-secret (mismo secret que check-alertas-pagos
+// y agente-promociones) o un administrador con su sesión. Antes no pedía nada: cualquiera con la dirección
+// podía mandar el resumen (y gastar IA). Comparación en tiempo constante y falla cerrada si falta el secret.
+function _igualSeguro(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+async function autorizado(req: Request): Promise<boolean> {
+  const cron = Deno.env.get("CRON_SECRET") ?? "";
+  if (_igualSeguro(req.headers.get("x-cron-secret") ?? "", cron)) return true;
+  const auth = req.headers.get("Authorization");
+  if (!auth) return false;
+  const sbAuth = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: auth } } });
+  const { data: { user } } = await sbAuth.auth.getUser();
+  if (!user) return false;
+  const { data: u } = await sbAuth.from("usuarios").select("rol").ilike("email", user.email ?? "").maybeSingle();
+  return u?.rol === "admin";
+}
+
 serve(async (req) => {
+  if (!(await autorizado(req))) {
+    return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { "Content-Type": "application/json" } });
+  }
   try {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL")!,
