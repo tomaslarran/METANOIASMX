@@ -33031,7 +33031,7 @@ let _prodQ="",_prodUso="",_prodFiltro="",_prodCuentas=[];
 // y las prácticas son las clases del curso. Acá se controla la asistencia a las prácticas, las horas del
 // contrato y las validaciones (instructor → jefatura de residencia / hospital → secretaría del Ministerio).
 // ══════════════════════════════════════════════════════════════════════
-let _msp={tab:"tablero",per:null,cursos:[],ins:[],clases:[],asis:[],vals:[],cins:[],mes:"",fCurso:"",q:"",misCursos:null,logged:{}};
+let _msp={tab:"tablero",per:null,cursos:[],ins:[],clases:[],asis:[],vals:[],cins:[],docs:[],reprog:[],mes:"",fCurso:"",q:"",misCursos:null,logged:{}};
 const MSP_LINEA="MSP / Convenio";
 const MSP_NIVELES={instructor:"Instructor",jefatura:"Jefatura de residencia",hospital:"Autoridades del hospital",secretaria:"Secretaría del Ministerio"};
 const _mspEsMin=()=>loggedUser?.rol==="ministerio";
@@ -33072,7 +33072,10 @@ async function loadMsp(){
         _sbAll(`clase_asistencia?curso_id=${inq}&select=*`),
         _sbAll(`curso_instructores?curso_id=${inq}&select=curso_id,rol,instructor_id,instructores(id,nombre,apellido,email)`)]);
     }else{_msp.ins=[];_msp.clases=[];_msp.asis=[];_msp.cins=[];}
-    _msp.vals=await sb("msp_validaciones?select=*&order=created_at.desc").catch(()=>[]);
+    [_msp.vals,_msp.docs,_msp.reprog]=await Promise.all([
+      sb("msp_validaciones?select=*&order=created_at.desc").catch(()=>[]),
+      sb("msp_documentos?select=*&order=created_at.desc").catch(()=>[]),
+      sb("msp_reprogramaciones?select=*&order=created_at.desc").catch(()=>[])]);
     // Un instructor ve solo los cursos del programa donde está asignado
     _msp.misCursos=null;
     if(loggedUser?.rol==="instructor"){
@@ -33090,14 +33093,14 @@ function _mspMesActual(){return today().slice(0,7);}
 function renderMsp(){
   const el=document.getElementById("msp-body");if(!el)return;
   if(!_msp.per){el.innerHTML='<div class="empty">No hay un período del convenio cargado. Correr <b>sql_programa_msp_fase1.sql</b>.</div>';return;}
-  const tabs=[["tablero","📊 Tablero"],["cursos","🏥 Residencias"],["padron","👥 Padrón"],["practicas","🩺 Prácticas y asistencia"],["validaciones","✅ Validaciones"]];
+  const tabs=[["tablero","📊 Tablero"],["cursos","🏥 Residencias"],["padron","👥 Padrón"],["practicas","🩺 Prácticas y asistencia"],["validaciones","✅ Validaciones"],["documentos","📄 Documentos"]];
   const p=_msp.per;
   el.innerHTML=`
     <div style="font-size:12px;color:var(--tx3);margin-bottom:10px">${esc(p.nombre)} · ${fmt(p.inicio)} → ${fmt(p.fin)} · día 180: <b>${fmt(p.dia_180)}</b> · informe final: <b>${fmt(p.fecha_informe_final)}</b> · expediente ${esc(p.expediente||"")}</div>
     <div class="fbar" style="margin-bottom:14px">${tabs.map(([k,t])=>`<button class="fb${_msp.tab===k?" on":""}" onclick="_msp.tab='${k}';renderMsp()">${t}</button>`).join("")}</div>
     <div id="msp-tab"></div>`;
   _mspLogAcceso("Programa MSP · "+_msp.tab);
-  ({tablero:_mspTablero,cursos:_mspTabCursos,padron:_mspTabPadron,practicas:_mspTabPracticas,validaciones:_mspTabValidaciones})[_msp.tab]();
+  ({tablero:_mspTablero,cursos:_mspTabCursos,padron:_mspTabPadron,practicas:_mspTabPracticas,validaciones:_mspTabValidaciones,documentos:_mspTabDocumentos})[_msp.tab]();
 }
 // ── Tablero (T1): saldo de horas contra el contrato ──
 function _mspTablero(){
@@ -33416,6 +33419,182 @@ async function mspGuardarAsistencia(certificar){
 async function mspReabrirPractica(id){
   if(!confirm("¿Reabrir la práctica? Se quita la certificación del instructor."))return;
   try{await sb(`curso_clases?id=eq.${id}`,{method:"PATCH",body:JSON.stringify({certificada_por:null,certificada_en:null})});document.getElementById("modal-mspa")?.remove();await loadMsp();mspAsistencia(id);}
+  catch(e){toast("Error: "+String(e.message||e).slice(0,120),"err");}
+}
+// ── Documentos para el Ministerio: D1 certificado mensual de prestación y D2 anexo de facturación ──
+// Se arman solo con prácticas CERTIFICADAS por el instructor. Cada documento guarda una foto de sus datos
+// (msp_documentos.datos), así se puede volver a ver o bajar igual aunque cambie algo después, y el usuario del
+// Ministerio lo abre sin necesitar acceso a otras tablas.
+const MSP_DOC_ESTADOS={borrador:["Borrador","#94A3B8"],revisado:["Revisado","#3B82F6"],enviado:["Enviado","#8B5CF6"],aprobado:["Aprobado","#10B981"],observado:["Observado","#EF4444"],archivado:["Archivado","#64748B"]};
+const MSP_DOC_SIG={borrador:["revisado"],revisado:["enviado","borrador"],enviado:["aprobado","observado"],observado:["revisado"],aprobado:["archivado"],archivado:[]};
+const _mspFinMes=m=>{const[y,mm]=m.split("-").map(Number);return m+"-"+String(new Date(y,mm,0).getDate()).padStart(2,"0");};
+const _mspNomInst=ci=>[ci?.instructores?.nombre,ci?.instructores?.apellido].filter(Boolean).join(" ");
+function _mspGrupoCursos(circ,hosp){return _msp.cursos.filter(c=>(c.msp_circuito||"residentes")===circ&&(!hosp||_mspNorm(c.msp_hospital)===_mspNorm(hosp)));}
+// Arma la foto de datos del mes para un circuito (y opcionalmente un hospital)
+async function _mspArmarDatos(mes,circ,hosp){
+  const p=_msp.per,fin=_mspFinMes(mes),cursos=_mspGrupoCursos(circ,hosp),ids=new Set(cursos.map(c=>c.id));
+  const certHasta=c=>c.certificada_en&&String(c.fecha||"")<=fin;
+  const clasesMes=_msp.clases.filter(c=>ids.has(c.curso_id)&&String(c.fecha||"").startsWith(mes));
+  const cert=clasesMes.filter(c=>c.certificada_en),sinCert=clasesMes.filter(c=>!c.certificada_en);
+  const certIds=new Set(cert.map(c=>c.id));
+  const clase=id=>_msp.clases.find(c=>c.id===id);
+  const certHastaIds=new Set(_msp.clases.filter(certHasta).map(c=>c.id));
+  const hAl=(aid,set)=>_msp.asis.filter(a=>a.alumno_id===aid&&set.has(a.clase_id)).reduce((t,a)=>t+_mspCuentaHoras(a),0);
+  // Participantes del grupo que estuvieron en el padrón en algún momento del mes
+  const parts=[];const vistos=new Set();
+  _msp.ins.filter(i=>ids.has(i.curso_id)&&i.alumnos).forEach(i=>{const a=i.alumnos;if(vistos.has(a.id))return;
+    if(a.msp_alta&&a.msp_alta>fin)return;if(a.msp_baja&&a.msp_baja<mes+"-01")return;vistos.add(a.id);
+    const c=_mspCurso(i.curso_id);
+    parts.push({apellido:a.apellido||"",nombre:a.nombre||"",dni:a.dni||"",tipo:a.msp_tipo||"residente",residencia:c?.msp_residencia||c?.nombre||"",anio:a.msp_anio||"",hospital:a.msp_hospital||c?.msp_hospital||"",
+      horas_mes:_mspRedondo(hAl(a.id,certIds)),acumulado:_mspRedondo(hAl(a.id,certHastaIds))});});
+  parts.sort((x,y)=>(x.residencia+x.apellido).localeCompare(y.residencia+y.apellido));
+  const asistencia=_msp.asis.filter(a=>certIds.has(a.clase_id)&&a.presente).map(a=>{const c=clase(a.clase_id),al=_mspAlumno(a.alumno_id)||{};
+    return{fecha:c.fecha,practica:c.nombre,residencia:_mspCurso(c.curso_id)?.msp_residencia||"",participante:`${al.apellido||""}, ${al.nombre||""}`,ingreso:String(a.ingreso||"").slice(0,5),egreso:String(a.egreso||"").slice(0,5),efectiva:a.participacion_efectiva!==false,horas:_mspRedondo(_mspCuentaHoras(a))};})
+    .sort((x,y)=>(x.fecha+x.practica+x.participante).localeCompare(y.fecha+y.practica+y.participante));
+  const actividades=cert.sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha))).map(c=>{const as=_msp.asis.filter(a=>a.clase_id===c.id);
+    return{fecha:c.fecha,residencia:_mspCurso(c.curso_id)?.msp_residencia||"",practica:c.nombre,modulo:c.modulo||"",nivel:c.nivel_simulacion||"",sede:c.sede||"",estacion:c.estacion||"",
+      horario:`${String(c.hora_inicio||"").slice(0,5)}–${String(c.hora_fin||"").slice(0,5)}`,presentes:as.filter(a=>a.presente).length,horas:_mspRedondo(as.reduce((t,a)=>t+_mspCuentaHoras(a),0)),
+      instructores:_msp.cins.filter(ci=>ci.curso_id===c.curso_id).map(_mspNomInst).filter(Boolean).join(", "),certifico:c.certificada_por||""};});
+  const excepciones=(_msp.reprog||[]).filter(r=>r.mes_origen===mes||String(r.created_at||"").startsWith(mes)).map(r=>({horas:r.horas,participantes:(r.alumno_ids||[]).length,causa:r.causa||"",fecha_comprometida:r.fecha_comprometida||"",area:r.area_validante||"",estado:r.estado}));
+  // Avance de todo el programa (certificado) al fin del mes
+  const horasPrograma=_msp.asis.filter(a=>certHastaIds.has(a.clase_id)).reduce((t,a)=>t+_mspCuentaHoras(a),0);
+  const horasMesPrograma=_msp.asis.filter(a=>{const c=clase(a.clase_id);return c&&c.certificada_en&&String(c.fecha||"").startsWith(mes);}).reduce((t,a)=>t+_mspCuentaHoras(a),0);
+  const nivel=circ==="especialistas"?"hospital":"jefatura";
+  const validaciones=cursos.map(c=>{const v=_mspValUlt(nivel,c.id,mes);return{residencia:c.msp_residencia||c.nombre,estado:v?v.estado:"pendiente",por:v?.usuario_nombre||"",fecha:v?String(v.created_at).slice(0,10):""};});
+  const sec=_mspValUlt("secretaria",null,mes);
+  // Evaluaciones del mes (para D2). El usuario del Ministerio no tiene acceso a esa tabla: queda vacío y no pasa nada.
+  let evaluaciones=[];
+  if(!_mspEsMin()&&ids.size){
+    try{const ev=await _sbAll(`evaluaciones_alumno?curso_id=in.(${[...ids].join(",")})&fecha=gte.${mes}-01&fecha=lte.${fin}&select=fecha,alumno_id,curso_id,score_total,score_porcentaje,instructor,instrumentos_evaluacion(nombre)`);
+      evaluaciones=ev.map(e=>{const al=_mspAlumno(e.alumno_id)||{};return{fecha:e.fecha,participante:`${al.apellido||""}, ${al.nombre||""}`,residencia:_mspCurso(e.curso_id)?.msp_residencia||"",instrumento:e.instrumentos_evaluacion?.nombre||"",puntaje:e.score_total,porcentaje:e.score_porcentaje,instructor:e.instructor||""};});
+    }catch(_){}
+  }
+  return{periodo:{nombre:p.nombre,inicio:p.inicio,fin:p.fin,expediente:p.expediente,horas_periodo:+p.horas_periodo,horas_participante:+p.horas_periodo_participante,monto_mes:+p.monto_mes,horas_mes_base:+p.horas_mes_base},
+    mes,circuito:circ,hospital:hosp||"",fechas:[...new Set(cert.map(c=>c.fecha))].sort(),participantes:parts,asistencia,actividades,excepciones,
+    avance:{horas_programa:_mspRedondo(horasPrograma),horas_mes_programa:_mspRedondo(horasMesPrograma),horas_mes_grupo:_mspRedondo(asistencia.reduce((t,a)=>t+a.horas,0))},
+    validaciones,secretaria:sec?{estado:sec.estado,por:sec.usuario_nombre,fecha:String(sec.created_at).slice(0,10)}:null,
+    practicas_sin_certificar:sinCert.length,evaluaciones,generado_en:new Date().toISOString(),generado_por:loggedUser?.nombre||""};
+}
+const _mspRedondo=v=>Math.round((+v||0)*100)/100;
+const _mspPesos=v=>"$ "+(+v||0).toLocaleString("es-AR",{minimumFractionDigits:0,maximumFractionDigits:2});
+// HTML del documento (sirve para verlo, para Word y para imprimir a PDF)
+function _mspHtmlDoc(doc){
+  const d=doc.datos||{},p=d.periodo||{},e=s=>esc(s==null?"":String(s));
+  const circ=d.circuito==="especialistas"?"Profesionales especialistas":"Residentes";
+  const tabla=(cab,filas)=>filas.length?`<table><thead><tr>${cab.map(c=>`<th>${e(c)}</th>`).join("")}</tr></thead><tbody>${filas.map(f=>`<tr>${f.map(x=>`<td>${x}</td>`).join("")}</tr>`).join("")}</tbody></table>`:`<p class="nota">Sin registros.</p>`;
+  const enc=`<div class="enc"><div><b>SUDES S.A.S.</b> — Metanoia SMX · CUIT 30-71699117-9</div>
+    <div>Contrato de Capacitación, Entrenamiento y Simulación Médica con el Ministerio de Salud Pública de Salta · Expediente N° ${e(p.expediente)}</div>
+    <div>${e(p.nombre)} (${fmt(p.inicio)} – ${fmt(p.fin)}) · Mes: <b>${e(_mspMesLabel(d.mes))}</b> · Circuito: <b>${e(circ)}</b>${d.hospital?` · Hospital: <b>${e(d.hospital)}</b>`:""}</div></div>`;
+  const aviso=d.practicas_sin_certificar?`<p class="nota">⚠ Hay ${d.practicas_sin_certificar} práctica(s) del mes sin certificar por el instructor: no están incluidas.</p>`:"";
+  const firmas=`<div class="firmas"><div>__________________________<br>Coordinación Metanoia SMX</div><div>__________________________<br>${d.circuito==="especialistas"?"Autoridad del hospital":"Jefatura de residencia"}</div><div>__________________________<br>Secretaría del Ministerio de Salud Pública</div></div>`;
+  let cuerpo="";
+  if(doc.codigo==="D1"){
+    cuerpo=`<h1>Certificado mensual de prestación</h1>${enc}${aviso}
+      <h2>1. Participantes y horas</h2>${tabla(["Apellido y nombre","DNI","Residencia / especialidad","Año","Hospital","Horas del mes",`Acumulado / ${p.horas_participante} h`],
+        d.participantes.map(x=>[e(x.apellido+", "+x.nombre),e(x.dni),e(x.residencia),e(x.anio),e(x.hospital),_mspH(x.horas_mes),_mspH(x.acumulado)]))}
+      <h2>2. Fechas de prestación</h2><p>${d.fechas.length?d.fechas.map(f=>fmt(f)).join(" · "):"Sin prácticas certificadas en el mes."}</p>
+      <h2>3. Informe de actividades</h2>${tabla(["Fecha","Residencia","Práctica","Módulo","Nivel","Sede / estación","Horario","Presentes","Horas","Instructores","Certificó"],
+        d.actividades.map(a=>[fmt(a.fecha),e(a.residencia),e(a.practica),e(a.modulo),e(a.nivel),e([a.sede,a.estacion].filter(Boolean).join(" · ")),e(a.horario),a.presentes,_mspH(a.horas),e(a.instructores),e(a.certifico)]))}
+      <h2>4. Registro de asistencia</h2>${tabla(["Fecha","Práctica","Participante","Ingreso","Egreso","Participación efectiva","Horas"],
+        d.asistencia.map(a=>[fmt(a.fecha),e(a.practica),e(a.participante),e(a.ingreso),e(a.egreso),a.efectiva?"Sí":"No",_mspH(a.horas)]))}
+      <h2>5. Excepciones del mes (reprogramaciones y reasignaciones)</h2>${tabla(["Participantes","Horas","Causa","Fecha comprometida","Área validante","Estado"],
+        d.excepciones.map(x=>[x.participantes,_mspH(x.horas),e(x.causa),fmt(x.fecha_comprometida),e(x.area),e(x.estado)]))}
+      <h2>6. Avance del programa</h2><table><tbody>
+        <tr><td>Horas certificadas del mes (este circuito)</td><td><b>${_mspH(d.avance.horas_mes_grupo)} h</b></td></tr>
+        <tr><td>Horas certificadas del mes (todo el programa)</td><td>${_mspH(d.avance.horas_mes_programa)} h · base de cálculo ${_mspH(p.horas_mes_base)} h</td></tr>
+        <tr><td>Horas acumuladas del programa al cierre del mes</td><td><b>${_mspH(d.avance.horas_programa)} h de ${_mspH(p.horas_periodo)} h</b> (${p.horas_periodo?(d.avance.horas_programa/p.horas_periodo*100).toFixed(1):0} %)</td></tr>
+        <tr><td>Monto del mes</td><td><b>${_mspPesos(p.monto_mes)}</b> (exento de IVA)</td></tr></tbody></table>
+      <h2>7. Validaciones</h2>${tabla(["Residencia / curso","Estado","Por","Fecha"],d.validaciones.map(v=>[e(v.residencia),e(v.estado),e(v.por),fmt(v.fecha)]))}
+      <p>Secretaría del Ministerio: <b>${d.secretaria?e(d.secretaria.estado)+" · "+e(d.secretaria.por)+" · "+fmt(d.secretaria.fecha):"pendiente"}</b></p>
+      ${firmas}`;
+  }else{
+    const porPart={};d.asistencia.forEach(a=>{porPart[a.participante]=(porPart[a.participante]||0)+a.horas;});
+    cuerpo=`<h1>Anexo de facturación — informe de la plataforma</h1>${enc}${aviso}
+      <h2>1. Contenidos y actividades realizados</h2>${tabla(["Fecha","Residencia","Práctica","Módulo","Nivel","Horas","Presentes"],
+        d.actividades.map(a=>[fmt(a.fecha),e(a.residencia),e(a.practica),e(a.modulo),e(a.nivel),_mspH(a.horas),a.presentes]))}
+      <h2>2. Horas por participante</h2>${tabla(["Participante","Horas del mes"],Object.entries(porPart).sort().map(([k,v])=>[e(k),_mspH(v)]))}
+      <h2>3. Exámenes y evaluaciones del mes</h2>${tabla(["Fecha","Participante","Residencia","Instrumento","Puntaje","%","Instructor"],
+        (d.evaluaciones||[]).map(x=>[fmt(x.fecha),e(x.participante),e(x.residencia),e(x.instrumento),e(x.puntaje),x.porcentaje!=null?e(x.porcentaje)+" %":"",e(x.instructor)]))}
+      <h2>4. Respaldo audiovisual</h2><p class="nota">Índice de registros CODIMG: todavía no se cargan en la plataforma (sin datos clínicos).</p>
+      <p>Total certificado del mes en este circuito: <b>${_mspH(d.avance.horas_mes_grupo)} h</b> · Monto del mes del contrato: <b>${_mspPesos(p.monto_mes)}</b> (exento de IVA).</p>`;
+  }
+  return`<style>body{font-family:Arial,Helvetica,sans-serif;font-size:10pt;color:#111}h1{font-size:15pt;margin:0 0 6px}h2{font-size:11pt;margin:14px 0 4px;color:#21135E}
+    .enc{border:1px solid #999;padding:6px 8px;margin-bottom:8px;font-size:9pt;line-height:1.5}table{border-collapse:collapse;width:100%;margin:4px 0}th,td{border:1px solid #aaa;padding:3px 5px;font-size:8.5pt;text-align:left;vertical-align:top}
+    th{background:#eee}.nota{color:#a15c00;font-size:9pt}.firmas{display:flex;justify-content:space-between;gap:16px;margin-top:40px;font-size:9pt;text-align:center}.pie{margin-top:18px;font-size:8pt;color:#666}</style>
+    ${cuerpo}<div class="pie">Documento generado por la plataforma de Metanoia SMX el ${fmt(String(d.generado_en||"").slice(0,10))} (${e(d.generado_por)}). Estado: ${e((MSP_DOC_ESTADOS[doc.estado]||[doc.estado])[0])}. Borrador sujeto a revisión de la coordinación y validación del área.</div>`;
+}
+function _mspTabDocumentos(){
+  const el=document.getElementById("msp-tab"),meses=_mspMeses(),mes=_msp.mes||_mspMesActual();
+  const hosps=[...new Set(_msp.cursos.filter(c=>c.msp_circuito==="especialistas"&&c.msp_hospital).map(c=>c.msp_hospital))].sort();
+  const docs=_msp.docs||[];
+  el.innerHTML=`
+    ${_mspEsAdmin()?`<div style="background:var(--surf2);border:1px solid var(--b);border-radius:var(--r);padding:12px;margin-bottom:14px">
+      <div style="font-weight:700;font-size:13px;margin-bottom:8px">Generar documento del mes</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+        <div class="fg"><label class="fl">Documento</label><select class="fi sel" id="mspd-cod"><option value="D1">D1 · Certificado mensual de prestación</option><option value="D2">D2 · Anexo de facturación</option></select></div>
+        <div class="fg"><label class="fl">Mes</label><select class="fi sel" id="mspd-mes">${meses.map(m=>`<option value="${m}"${m===mes?" selected":""}>${_mspMesLabel(m)}</option>`).join("")}</select></div>
+        <div class="fg"><label class="fl">Circuito</label><select class="fi sel" id="mspd-circ" onchange="document.getElementById('mspd-hosp-w').style.display=this.value==='especialistas'?'':'none'"><option value="residentes">Residentes</option><option value="especialistas">Especialistas</option></select></div>
+        <div class="fg" id="mspd-hosp-w" style="display:none"><label class="fl">Hospital</label><select class="fi sel" id="mspd-hosp"><option value="">Todos (uno solo)</option>${hosps.map(h=>`<option>${esc(h)}</option>`).join("")}</select></div>
+        <button class="btn pri" onclick="mspGenerarDoc()">Generar</button>
+      </div>
+      <div style="font-size:11px;color:var(--tx3);margin-top:6px">Solo cuentan las prácticas certificadas por el instructor. El documento guarda una foto de los datos: si después se certifica algo más, generalo de nuevo.</div>
+    </div>`:""}
+    ${docs.length?`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
+      <thead><tr style="color:var(--tx3);text-align:left;border-bottom:1px solid var(--b)"><th style="padding:6px">Documento</th><th style="padding:6px">Mes</th><th style="padding:6px">Circuito</th><th style="padding:6px">Estado</th><th style="padding:6px">Generado</th><th style="padding:6px"></th></tr></thead>
+      <tbody>${docs.map(d=>{const[en,col]=MSP_DOC_ESTADOS[d.estado]||[d.estado,"#999"];
+        return`<tr style="border-bottom:1px solid var(--b2)"><td style="padding:6px;font-weight:600">${esc(d.titulo||d.codigo)}</td><td style="padding:6px">${_mspMesLabel(d.mes)}</td>
+          <td style="padding:6px">${esc(d.circuito||"")}${d.datos?.hospital?" · "+esc(d.datos.hospital):""}</td>
+          <td style="padding:6px"><span style="padding:2px 8px;border-radius:8px;background:${col}22;color:${col};font-weight:700;font-size:11px">${en}</span></td>
+          <td style="padding:6px;color:var(--tx3)">${fmt(String(d.updated_at||d.created_at).slice(0,10))} · ${esc(d.creado_por||"")}</td>
+          <td style="padding:6px;white-space:nowrap"><button class="btn sm" onclick="mspVerDoc('${d.id}')">👁 Ver</button> <button class="btn sm" onclick="mspDocWord('${d.id}')">📄 Word</button> <button class="btn sm" onclick="mspDocPdf('${d.id}')">🖨 PDF</button>
+            ${_mspEsAdmin()?(MSP_DOC_SIG[d.estado]||[]).map(s=>`<button class="btn sm" onclick="mspDocEstado('${d.id}','${s}')">→ ${MSP_DOC_ESTADOS[s][0]}</button>`).join(" "):""}</td></tr>`;}).join("")}</tbody></table></div>`
+      :'<div class="empty">Todavía no se generó ningún documento.</div>'}`;
+}
+async function mspGenerarDoc(){
+  const cod=document.getElementById("mspd-cod").value,mes=document.getElementById("mspd-mes").value,circ=document.getElementById("mspd-circ").value;
+  const hosp=circ==="especialistas"?document.getElementById("mspd-hosp").value:"";
+  if(!_mspGrupoCursos(circ,hosp).length){toast("No hay cursos del programa en ese circuito","err");return;}
+  try{
+    const datos=await _mspArmarDatos(mes,circ,hosp);
+    if(datos.practicas_sin_certificar&&!confirm(`Hay ${datos.practicas_sin_certificar} práctica(s) de ${_mspMesLabel(mes)} sin certificar por el instructor: no van a entrar en el documento. ¿Generar igual?`))return;
+    const titulo=`${cod==="D1"?"D1 · Certificado mensual":"D2 · Anexo de facturación"} — ${circ==="especialistas"?"Especialistas":"Residentes"}${hosp?" · "+hosp:""}`;
+    // Si ya hay uno en borrador para el mismo mes y grupo, se reemplaza (no se acumulan copias)
+    const prev=(_msp.docs||[]).find(d=>d.codigo===cod&&d.mes===mes&&d.circuito===circ&&(d.datos?.hospital||"")===hosp&&["borrador","observado"].includes(d.estado));
+    const hist={estado:"borrador",por:loggedUser?.nombre||"",en:new Date().toISOString(),nota:prev?"regenerado":"generado"};
+    if(prev)await sb(`msp_documentos?id=eq.${prev.id}`,{method:"PATCH",body:JSON.stringify({datos,titulo,estado:"borrador",historial:[...(prev.historial||[]),hist],updated_at:new Date().toISOString()})});
+    else await sb("msp_documentos",{method:"POST",body:JSON.stringify({periodo_id:_msp.per.id,codigo:cod,mes,circuito:circ,titulo,estado:"borrador",datos,historial:[hist],creado_por:loggedUser?.nombre||null})});
+    toast(`✓ ${cod} generado${prev?" (reemplazó el borrador anterior)":""}`,"ok");await loadMsp();_msp.tab="documentos";renderMsp();
+  }catch(e){toast("Error: "+String(e.message||e).slice(0,120),"err");}
+}
+function _mspDoc(id){return(_msp.docs||[]).find(d=>d.id===id);}
+function mspVerDoc(id){
+  const d=_mspDoc(id);if(!d)return;_mspLogAcceso("Documento "+(d.titulo||d.codigo)+" "+d.mes);
+  _buOv("modal-mspdoc",`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap"><b>${esc(d.titulo||d.codigo)}</b>
+    <span><button class="btn sm" onclick="mspDocWord('${id}')">📄 Word</button> <button class="btn sm" onclick="mspDocPdf('${id}')">🖨 PDF</button> <button class="btn sm" onclick="document.getElementById('modal-mspdoc').remove()">Cerrar</button></span></div>
+    <iframe id="mspdoc-frame" style="width:100%;height:65vh;border:1px solid var(--b);border-radius:8px;background:#fff"></iframe>
+    ${(d.historial||[]).length?`<div style="font-size:11px;color:var(--tx3);margin-top:8px">Historial: ${(d.historial||[]).map(h=>`${esc((MSP_DOC_ESTADOS[h.estado]||[h.estado])[0])} · ${esc(h.por||"")} · ${fmt(String(h.en||"").slice(0,10))}${h.nota?" ("+esc(h.nota)+")":""}`).join(" → ")}</div>`:""}`);
+  document.querySelector("#modal-mspdoc > div").style.maxWidth="1000px";
+  // En un iframe, para que los estilos del documento no afecten al panel
+  const fr=document.getElementById("mspdoc-frame");if(fr)fr.srcdoc=`<!doctype html><html><head><meta charset="utf-8"></head><body style="padding:10px">${_mspHtmlDoc(d)}</body></html>`;
+}
+function _mspNombreArchivo(d){return`${d.codigo}_${d.mes}_${d.circuito}${d.datos?.hospital?"_"+_mspNorm(d.datos.hospital).replace(/[^a-z0-9]+/g,"-"):""}`;}
+function mspDocWord(id){
+  const d=_mspDoc(id);if(!d)return;_mspLogAcceso("Descargó Word "+d.codigo+" "+d.mes);
+  const html=`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>${esc(d.titulo||d.codigo)}</title>
+    <!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View></w:WordDocument></xml><![endif]--><style>@page{size:29.7cm 21cm;mso-page-orientation:landscape;margin:1.5cm}</style></head><body>${_mspHtmlDoc(d)}</body></html>`;
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["﻿",html],{type:"application/msword"}));a.download=_mspNombreArchivo(d)+".doc";document.body.appendChild(a);a.click();a.remove();
+}
+function mspDocPdf(id){
+  const d=_mspDoc(id);if(!d)return;_mspLogAcceso("Descargó PDF "+d.codigo+" "+d.mes);
+  const w=window.open("","_blank");if(!w){toast("El navegador bloqueó la ventana: permití las ventanas emergentes","err");return;}
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(_mspNombreArchivo(d))}</title><style>@page{size:A4 landscape;margin:12mm}</style></head><body>${_mspHtmlDoc(d)}<script>setTimeout(()=>window.print(),300)<\/script></body></html>`);
+  w.document.close();
+}
+async function mspDocEstado(id,estado){
+  const d=_mspDoc(id);if(!d)return;
+  let nota=null;if(estado==="observado"){nota=prompt("¿Qué observó el área?");if(!nota)return;}
+  else if(!confirm(`¿Pasar «${d.titulo||d.codigo}» de ${_mspMesLabel(d.mes)} a «${MSP_DOC_ESTADOS[estado][0]}»?`))return;
+  try{await sb(`msp_documentos?id=eq.${id}`,{method:"PATCH",body:JSON.stringify({estado,historial:[...(d.historial||[]),{estado,por:loggedUser?.nombre||"",en:new Date().toISOString(),nota}],updated_at:new Date().toISOString()})});toast("✓ Estado actualizado","ok");await loadMsp();_msp.tab="documentos";renderMsp();}
   catch(e){toast("Error: "+String(e.message||e).slice(0,120),"err");}
 }
 // Nivel de validación y alcance de un supervisor del Ministerio (se configura desde Usuarios)
