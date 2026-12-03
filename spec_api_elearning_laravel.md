@@ -422,3 +422,63 @@ Devuelve la lista de eventos (mismo formato que 6.1) ocurridos desde esa fecha, 
 4. `cliente.creado` / `cliente.actualizado`.
 5. `GET /api/alumnos/{cuit}/estado-cuenta`.
 6. `GET /api/eventos` (opcional).
+
+---
+
+## 7. Instructores: alta desde el panel con rol de editor de cursos (agregado 3 Dic 2026)
+
+El panel da de alta a los instructores en la plataforma (hay 50 capacitados por la UNT esperando acceso). El panel es donde se cargan y corrigen sus datos; la plataforma es donde entran a armar sus cursos.
+
+### 7.1 `POST /api/instructores` — alta o actualización
+
+Mismo token Sanctum que el resto de la API. El panel manda de a uno:
+
+```json
+{
+  "panel_id": "uuid del instructor en el panel",
+  "dni": "30111222",
+  "cuit": "20301112223",
+  "nombre": "Ana",
+  "apellido": "Pérez",
+  "email": "instructor@ejemplo.com",
+  "telefono": "3870000000",
+  "especialidades": ["Cirugía General", "Medicina de Emergencias"],
+  "institucion": "Hospital de ejemplo",
+  "matricula": null,
+  "rol": "instructor",
+  "activo": true,
+  "enviar_mail_clave": true
+}
+```
+
+- `dni`, `cuit`, `telefono`, `matricula` e `institucion` pueden venir en `null`. `cuit` viene con 11 dígitos sin guiones.
+- **Idempotente:** si ya existe un usuario con ese `email` (o ese `dni`), se actualizan sus datos y su rol; no se duplica. Conviene guardar `panel_id` para reconocerlo después.
+- **Mail para crear la clave:** con `enviar_mail_clave: true`, si el usuario todavía no tiene clave se le manda el link para crearla (vence a los 7 días). Si ya tiene clave, no se manda nada. Reenviar = volver a llamar al mismo endpoint.
+- `activo: false` desactiva el acceso sin borrar sus cursos.
+- **Rol `instructor`:** crea y modifica sus propios cursos y ve a sus alumnos. No ve pagos, facturas ni cursos de otros instructores.
+
+Respuesta esperada (200 o 201):
+
+```json
+{ "id": 123, "estado": "creado", "mail_enviado": true }
+```
+
+`estado`: `creado` | `actualizado`. El panel guarda `id` para identificar al instructor en los eventos. Ante datos inválidos, 422 con el detalle (el panel muestra el mensaje).
+
+### 7.2 Evento `instructor.activado` (opcional, por el mismo webhook de la sección 6)
+
+Cuando el instructor crea su clave, la plataforma avisa al panel para saber quién falta:
+
+```json
+{
+  "action": "webhook_evento",
+  "evento": {
+    "id": "evt_000124",
+    "tipo": "instructor.activado",
+    "ocurrido_en": "2026-12-10T14:05:00-03:00",
+    "instructor": { "id": 123, "email": "instructor@ejemplo.com" }
+  }
+}
+```
+
+Mismo encabezado `X-Webhook-Secret` e idempotencia por `evento.id` que el resto de los eventos.

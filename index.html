@@ -1647,6 +1647,7 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
   <div class="pg-header">
     <div><div class="pg-title">Instructores</div><div class="pg-title-sub">Docentes y facilitadores de simulación</div></div>
     <div class="pg-header-actions">
+      <button class="btn" id="inst-btn-plat" onclick="instAbrirEnvioPlataforma()" title="Dar de alta a los instructores en la plataforma e-learning">🌐 Enviar a la plataforma</button>
       <button class="btn pri" onclick="openNewModal()">+ Nuevo instructor</button>
     </div>
   </div>
@@ -5392,6 +5393,8 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
     <div class="fg"><label class="fl">Nombre *</label><input class="fi" id="i-nombre" type="text" placeholder="Nombre"></div>
     <div class="fg"><label class="fl">Apellido *</label><input class="fi" id="i-apellido" type="text" placeholder="Apellido"></div>
     <div class="fg form-full"><label class="fl">Especialidades</label><div id="i-esp-pills" class="esp-pills-wrap"></div></div>
+    <div class="fg"><label class="fl">DNI</label><input class="fi" id="i-dni" type="text" inputmode="numeric" placeholder="Sin puntos"></div>
+    <div class="fg"><label class="fl">CUIT</label><input class="fi" id="i-cuit" type="text" placeholder="XX-XXXXXXXX-X"></div>
     <div class="fg"><label class="fl">Matrícula</label><input class="fi" id="i-matricula" type="text" placeholder="Nro. matrícula profesional"></div>
     <div class="fg"><label class="fl">Género <span style="color:var(--tx3);font-weight:400">(para Dr./Dra. en el diploma)</span></label>
       <select class="sel" id="i-genero">
@@ -6867,7 +6870,7 @@ function openNewModal(){
   }
   else if(curPage==="alumnos"){document.getElementById("alum-edit-id").value="";document.getElementById("modal-alum-title").textContent="Nuevo Alumno";["a-nombre","a-apellido","a-dni","a-cuit","a-matricula","a-esp","a-inst","a-email","a-tel","a-notas"].forEach(id=>{const el=document.getElementById(id);if(el)el.value=""});document.getElementById("alum-cursos-section").style.display="none";openModal("modal-alumno")}
   else if(curPage==="proveedores"){document.getElementById("prov-edit-id").value="";document.getElementById("modal-prov-title").textContent="Nuevo Proveedor";["p-nombre","p-email","p-tel","p-esp","p-notas","p-cuit","p-domicilio","p-cp","p-cbu","p-alias","p-banco","p-titular"].forEach(id=>{const el=document.getElementById(id);if(el)el.value=""});document.getElementById("p-tipo").value="Empresa";document.getElementById("p-condicion-iva").value="";document.getElementById("p-provincia").value="";document.getElementById("p-situacion-iibb").value="";document.getElementById("p-iibb-cert-hasta").value="";document.getElementById("p-revisado").checked=false;openModal("modal-proveedor")}
-  else if(curPage==="instructores"){document.getElementById("inst-edit-id").value="";document.getElementById("modal-inst-title").textContent="Nuevo Instructor";["i-nombre","i-apellido","i-matricula","i-email","i-tel","i-inst","i-notas","i-genero"].forEach(id=>{const el=document.getElementById(id);if(el)el.value=""});document.getElementById("i-activo").checked=true;document.getElementById("ibtn-del").style.display="none";_instEspSel=[];renderEspPills("i-esp-pills",_instEspSel);openModal("modal-instructor")}
+  else if(curPage==="instructores"){document.getElementById("inst-edit-id").value="";document.getElementById("modal-inst-title").textContent="Nuevo Instructor";["i-nombre","i-apellido","i-dni","i-cuit","i-matricula","i-email","i-tel","i-inst","i-notas","i-genero"].forEach(id=>{const el=document.getElementById(id);if(el)el.value=""});document.getElementById("i-activo").checked=true;document.getElementById("ibtn-del").style.display="none";_instEspSel=[];renderEspPills("i-esp-pills",_instEspSel);openModal("modal-instructor")}
   else if(curPage==="comunicaciones")openModalNuevoPost();
 }
 function openModal(id){const el=document.getElementById(id);el.style.display="flex";el.classList.add("on")}
@@ -12395,6 +12398,7 @@ function renderInstructores(){
       ${!p.activo?`<span style="position:absolute;top:10px;right:10px;font-size:10px;background:#33333380;color:var(--tx3);border-radius:4px;padding:2px 6px">Inactivo</span>`:""}
       <div class="entity-name">${esc(p.apellido)}, ${esc(p.nombre)}</div>
       ${_instEsUNT(p)?`<div style="margin:2px 0 4px"><span title="Capacitado por Metanoia en el programa de instructores (UNT)" style="display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:700;color:#7C3AED;background:#7C3AED18;border:1px solid #7C3AED50;border-radius:10px;padding:2px 8px">🎓 Instructor capacitado UNT</span></div>`:""}
+      ${_instPlatBadge(p)}
       <div class="entity-sub" style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;min-height:20px">${_getInstEspTags(p.id)||`<span style="color:var(--tx3);font-size:11px">Sin especialidad</span>`}${p.matricula?`<span style="color:var(--tx3);font-size:11px">· Mat. ${esc(p.matricula)}</span>`:""}</div>
       <div class="entity-meta">
         ${p.institucion?`<div class="entity-row"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>${esc(p.institucion)}</div>`:""}
@@ -12405,12 +12409,112 @@ function renderInstructores(){
     </div>`).join("")}</div>`;
 }
 
+// ── Instructores en la plataforma e-learning (alta por API, sync-elearning → push_instructores) ──
+const _INST_PLAT={
+  enviado:{t:"🌐 Plataforma: mail enviado",c:"#3B82F6",d:"Se dio de alta en la plataforma; falta que cree su clave"},
+  activo:{t:"🌐 Plataforma: activo",c:"#10B981",d:"Ya creó su clave en la plataforma"},
+  error:{t:"🌐 Plataforma: error",c:"#EF4444",d:"No se pudo dar de alta"}
+};
+function _instPlatBadge(p){
+  const e=_INST_PLAT[p&&p.elearning_estado];if(!e)return "";
+  const tip=e.d+(p.elearning_enviado_en?` · enviado el ${new Date(p.elearning_enviado_en).toLocaleDateString("es-AR")}`:"")+(p.elearning_error?` · ${p.elearning_error}`:"");
+  return `<div style="margin:2px 0 4px"><span title="${esc(tip)}" style="display:inline-flex;align-items:center;font-size:10px;font-weight:700;color:${e.c};background:${e.c}18;border:1px solid ${e.c}50;border-radius:10px;padding:2px 8px">${e.t}</span></div>`;
+}
+const _instEsAdminUI=()=>!["rol-instructor","rol-comunicaciones","rol-logistica","rol-ministerio","rol-proveedor"].some(c=>document.body.classList.contains(c));
+let _instPlatSel=new Set();
+function instAbrirEnvioPlataforma(){
+  if(!_instEsAdminUI()){toast("Solo los administradores pueden enviar instructores a la plataforma","err");return}
+  // Preselección: activos, con email, que todavía no estén en la plataforma (o que dieron error)
+  _instPlatSel=new Set(instructores.filter(i=>i.activo!==false&&i.email&&(!i.elearning_estado||i.elearning_estado==="error")).map(i=>i.id));
+  let m=document.getElementById("modal-inst-plat");
+  if(!m){
+    m=document.createElement("div");m.className="mov";m.id="modal-inst-plat";
+    m.onclick=e=>{if(e.target===m)closeModal("modal-inst-plat")};
+    m.innerHTML=`<div class="modal" style="max-width:760px;width:96vw"><div class="mt">🌐 Enviar instructores a la plataforma</div>
+      <div style="font-size:12px;color:var(--tx2);margin-bottom:10px;line-height:1.5">Cada instructor queda dado de alta en la plataforma e-learning con permiso para crear y modificar cursos, y recibe un mail para crear su clave. Si ya estaba, se actualizan sus datos. Hace falta email; el DNI se usa para no duplicar.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+        <input class="search" id="inst-plat-q" placeholder="Buscar..." oninput="_instPlatRender()" style="flex:1;min-width:160px">
+        <select class="mini-sel" id="inst-plat-f" onchange="_instPlatRender()"><option value="pend">Sin enviar o con error</option><option value="">Todos</option><option value="unt">🎓 Capacitados UNT</option><option value="env">Ya enviados</option></select>
+        <button class="btn sm" onclick="_instPlatTodos(true)">Marcar visibles</button><button class="btn sm" onclick="_instPlatTodos(false)">Desmarcar</button>
+      </div>
+      <div id="inst-plat-lista" style="max-height:52vh;overflow:auto;border:1px solid var(--b);border-radius:8px"></div>
+      <div id="inst-plat-msg" style="font-size:12px;margin-top:8px"></div>
+      <div class="ma"><button class="bc" onclick="closeModal('modal-inst-plat')">Cerrar</button><button class="bk" id="inst-plat-btn" onclick="instEnviarPlataforma()">Enviar</button></div></div>`;
+    document.body.appendChild(m);
+  }
+  document.getElementById("inst-plat-q").value="";document.getElementById("inst-plat-f").value="pend";
+  document.getElementById("inst-plat-msg").innerHTML="";
+  _instPlatRender();openModal("modal-inst-plat");
+}
+function _instPlatVisibles(){
+  const q=(document.getElementById("inst-plat-q").value||"").toLowerCase();
+  const f=document.getElementById("inst-plat-f").value;
+  return instructores.filter(i=>{
+    if(q&&!`${i.nombre} ${i.apellido} ${i.email||""} ${i.dni||""}`.toLowerCase().includes(q))return false;
+    if(f==="pend")return !i.elearning_estado||i.elearning_estado==="error";
+    if(f==="unt")return _instEsUNT(i);
+    if(f==="env")return !!i.elearning_estado&&i.elearning_estado!=="error";
+    return true;
+  }).sort((a,b)=>`${a.apellido} ${a.nombre}`.localeCompare(`${b.apellido} ${b.nombre}`,"es"));
+}
+function _instPlatTodos(on){_instPlatVisibles().forEach(i=>{if(on&&i.email)_instPlatSel.add(i.id);else _instPlatSel.delete(i.id)});_instPlatRender()}
+function _instPlatToggle(id,on){if(on)_instPlatSel.add(id);else _instPlatSel.delete(id);_instPlatCuenta()}
+function _instPlatCuenta(){const b=document.getElementById("inst-plat-btn");if(b)b.textContent=`Enviar ${_instPlatSel.size} instructor${_instPlatSel.size===1?"":"es"}`}
+function _instPlatRender(){
+  const el=document.getElementById("inst-plat-lista");if(!el)return;
+  const vis=_instPlatVisibles();
+  if(!vis.length){el.innerHTML=`<div style="padding:16px;text-align:center;color:var(--tx3);font-size:12px">No hay instructores en este filtro.</div>`;_instPlatCuenta();return}
+  el.innerHTML=`<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:var(--bg2);text-align:left">
+    <th style="padding:6px 8px;width:28px"></th><th style="padding:6px 8px">Instructor</th><th style="padding:6px 8px">Email</th><th style="padding:6px 8px">DNI</th><th style="padding:6px 8px">Plataforma</th></tr></thead><tbody>
+    ${vis.map(i=>{const e=_INST_PLAT[i.elearning_estado];const sinMail=!i.email;return `<tr style="border-top:1px solid var(--b)${sinMail?";opacity:.55":""}">
+      <td style="padding:6px 8px"><input type="checkbox" ${_instPlatSel.has(i.id)?"checked":""} ${sinMail?"disabled":""} onchange="_instPlatToggle('${i.id}',this.checked)" style="accent-color:var(--ac)"></td>
+      <td style="padding:6px 8px">${esc(i.apellido)}, ${esc(i.nombre)}${i.activo===false?` <span style="color:var(--tx3)">(inactivo)</span>`:""}</td>
+      <td style="padding:6px 8px">${i.email?esc(i.email):`<span style="color:#EF4444">sin email</span>`}</td>
+      <td style="padding:6px 8px">${i.dni?esc(i.dni):`<span style="color:var(--tx3)">—</span>`}</td>
+      <td style="padding:6px 8px">${e?`<span title="${esc(i.elearning_error||e.d)}" style="color:${e.c};font-weight:600">${e.t.replace("🌐 Plataforma: ","")}</span>`:`<span style="color:var(--tx3)">sin enviar</span>`}</td></tr>`}).join("")}
+  </tbody></table>`;
+  _instPlatCuenta();
+}
+async function instEnviarPlataforma(){
+  const ids=[..._instPlatSel].filter(id=>instructores.find(i=>i.id===id&&i.email));
+  if(!ids.length){toast("Marcá al menos un instructor con email","err");return}
+  const btn=document.getElementById("inst-plat-btn"),msg=document.getElementById("inst-plat-msg");
+  btn.disabled=true;let ok=0,mal=0;const errores=[];
+  try{
+    for(let k=0;k<ids.length;k+=10){
+      const lote=ids.slice(k,k+10);
+      btn.textContent=`Enviando ${Math.min(k+10,ids.length)} de ${ids.length}...`;
+      const r=await fetch(`${SB}/functions/v1/sync-elearning`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},body:JSON.stringify({action:"push_instructores",ids:lote})});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok){throw new Error(j.error||`HTTP ${r.status}${r.status===404?" (la función sync-elearning no está actualizada)":""}`)}
+      for(const x of (j.resultados||[])){
+        const i=instructores.find(y=>y.id===x.id);
+        if(x.ok){ok++;if(i){i.elearning_estado=i.elearning_estado==="activo"?"activo":"enviado";i.elearning_enviado_en=new Date().toISOString();i.elearning_error=null;if(x.elearning_id!=null)i.elearning_id=String(x.elearning_id)}}
+        else{mal++;errores.push(`${i?`${i.apellido}, ${i.nombre}`:x.id}: ${x.error}`);if(i&&!j.sin_ruta){i.elearning_estado="error";i.elearning_error=x.error}}
+      }
+      if(j.sin_ruta){
+        msg.innerHTML=`<div style="color:#F59E0B;line-height:1.5">⏳ La plataforma todavía no tiene la ruta para dar de alta instructores (<code>/api/instructores</code>). Es lo que le pedimos a Agustín: cuando la habilite, volvé a apretar Enviar. No se cambió nada.</div>`;
+        return;
+      }
+    }
+    msg.innerHTML=`<div style="color:${mal?"#F59E0B":"#10B981"};line-height:1.5">${ok} enviado${ok===1?"":"s"}${mal?` · ${mal} con error:<br>${errores.slice(0,8).map(esc).join("<br>")}${errores.length>8?"<br>…":""}`:". Cada uno recibe el mail para crear su clave."}</div>`;
+    toast(`${ok} instructor${ok===1?"":"es"} enviado${ok===1?"":"s"} a la plataforma`,mal?"inf":"ok");
+  }catch(e){
+    msg.innerHTML=`<div style="color:#EF4444">No se pudo enviar: ${esc(e.message)}</div>`;
+  }finally{
+    btn.disabled=false;_instPlatSel=new Set([..._instPlatSel].filter(id=>{const i=instructores.find(y=>y.id===id);return i&&(!i.elearning_estado||i.elearning_estado==="error")}));
+    _instPlatRender();renderInstructores();
+  }
+}
+
 async function editInstructor(id){
   const p=instructores.find(i=>i.id===id);if(!p)return;
   document.getElementById("inst-edit-id").value=id;
   document.getElementById("modal-inst-title").textContent="Editar Instructor";
   document.getElementById("i-nombre").value=p.nombre||"";
   document.getElementById("i-apellido").value=p.apellido||"";
+  document.getElementById("i-dni").value=p.dni||"";
+  document.getElementById("i-cuit").value=p.cuit||"";
   document.getElementById("i-matricula").value=p.matricula||"";
   document.getElementById("i-email").value=p.email||"";
   document.getElementById("i-tel").value=p.telefono||"";
@@ -12431,14 +12535,31 @@ async function saveInstructor(){
   const id=document.getElementById("inst-edit-id").value;
   const espNombres=_instEspSel.map(eid=>especialidades.find(e=>e.id===eid)?.nombre).filter(Boolean).join(", ");
   const data={nombre,apellido,especialidad:espNombres||null,matricula:document.getElementById("i-matricula").value||null,email:document.getElementById("i-email").value||null,telefono:document.getElementById("i-tel").value||null,institucion:document.getElementById("i-inst").value||null,genero:document.getElementById("i-genero").value||null,activo:document.getElementById("i-activo").checked,notas:document.getElementById("i-notas").value||null,updated_at:new Date().toISOString()};
+  const dni=document.getElementById("i-dni").value.replace(/\D/g,"");
+  const cuit=document.getElementById("i-cuit").value.replace(/\D/g,"");
+  if(dni&&(dni.length<7||dni.length>8)){toast("El DNI tiene que tener 7 u 8 números","err");return}
+  if(cuit&&cuit.length!==11){toast("El CUIT tiene que tener 11 números","err");return}
+  data.dni=dni||null;data.cuit=cuit||null;
   const ibtn=document.getElementById("ibtn");ibtn.disabled=true;ibtn.textContent="Guardando...";
   try{
     let instId=id;
+    // Si todavía no se corrió sql_instructores_elearning.sql, se guarda sin DNI/CUIT
+    const _guardar=async(d)=>{
+      try{
+        if(id){await sb(`instructores?id=eq.${id}`,{method:"PATCH",body:JSON.stringify(d)});return null}
+        const [c]=await sb("instructores",{method:"POST",body:JSON.stringify(d)});return c;
+      }catch(e){
+        if(!("dni" in d)||!/dni|cuit|PGRST204|column/i.test(String(e&&e.message||e)))throw e;
+        const {dni:_a,cuit:_b,...resto}=d;delete data.dni;delete data.cuit;
+        toast("DNI y CUIT no se guardaron: falta correr sql_instructores_elearning.sql","inf");
+        return _guardar(resto);
+      }
+    };
     if(id){
-      await sb(`instructores?id=eq.${id}`,{method:"PATCH",body:JSON.stringify(data)});
+      await _guardar(data);
       const i=instructores.findIndex(x=>x.id===id);if(i>=0)instructores[i]={...instructores[i],...data};
     }else{
-      const [created]=await sb("instructores",{method:"POST",body:JSON.stringify(data)});
+      const created=await _guardar(data);
       instructores.push(created);instId=created.id;
     }
     // Sync junction table

@@ -1,6 +1,25 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { serve as _serveStd } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import nodemailer from "npm:nodemailer@6.9.9";
+
+// Orígenes del panel que pueden llamar a esta función: la dirección vieja y la nueva conviven durante el
+// cambio de dominio. Se cambia sin redeployar con el secret ORIGENES_PERMITIDOS (lista separada por comas).
+const ORIGENES_PANEL = (Deno.env.get("ORIGENES_PERMITIDOS") ?? "https://tomaslarran.github.io,https://panel.metanoiasme.com").split(",").map((s) => s.trim()).filter(Boolean);
+// deno-lint-ignore no-explicit-any
+function _conOrigenPanel(h: (req: Request, info?: any) => Response | Promise<Response>) {
+  // deno-lint-ignore no-explicit-any
+  return async (req: Request, info?: any): Promise<Response> => {
+    const res = await h(req, info);
+    const o = req.headers.get("Origin") ?? "";
+    if (!o || !ORIGENES_PANEL.includes(o) || res.headers.get("Access-Control-Allow-Origin") !== "https://tomaslarran.github.io") return res;
+    const hs = new Headers(res.headers);
+    hs.set("Access-Control-Allow-Origin", o);
+    hs.append("Vary", "Origin");
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: hs });
+  };
+}
+// deno-lint-ignore no-explicit-any
+const serve = (h: (req: Request) => Response | Promise<Response>) => _serveStd(_conOrigenPanel(h as any));
 
 const cors = {
   "Access-Control-Allow-Origin": "https://tomaslarran.github.io",
@@ -30,6 +49,7 @@ serve(async (req) => {
   // Webhook de e-learning (sin JWT — viene de Laravel, no del panel)
   const url = new URL(req.url);
   const isWebhook = url.searchParams.get("source") === "webhook";
+  let emailPanel = "";
 
   if (isWebhook) {
     // Webhook de Laravel — validar secreto compartido (falla cerrado si no está configurado)
@@ -51,6 +71,7 @@ serve(async (req) => {
     // Supervisores del Ministerio (rol «ministerio»): sin acceso a las funciones del panel, solo al Programa MSP
     if (user) { const { data: _u } = await supabaseAuth.from("usuarios").select("rol").ilike("email", user.email ?? "").maybeSingle(); if (_u?.rol === "ministerio") return new Response(JSON.stringify({ error: "Sin permiso" }), { status: 403, headers: { "Access-Control-Allow-Origin": "https://tomaslarran.github.io", "Content-Type": "application/json" } }); }
     if (!user) return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: cors });
+    emailPanel = user.email ?? "";
   }
 
   const supabase = createClient(
@@ -67,6 +88,95 @@ serve(async (req) => {
   }
 
   try {
+    if (action === "webhook_evento" && body.evento?.tipo === "instructor.activado") {
+      // El instructor creó su clave en la plataforma: se marca como activo en el panel
+      const ev = body.evento;
+      const ins = ev.instructor || {};
+      if (!ev.id || (!ins.id && !ins.email)) {
+        return new Response(JSON.stringify({ error: "Evento incompleto (id, instructor.id o instructor.email)" }), { status: 400, headers: cors });
+      }
+      const { error: dupErr } = await supabase.from("elearning_eventos").insert({
+        evento_id: String(ev.id), tipo: ev.tipo, alumno_cuit: null,
+        ocurrido_en: ev.ocurrido_en || new Date().toISOString(), payload: ev,
+      });
+      if (dupErr && dupErr.code === "23505") return new Response(JSON.stringify({ ok: true, duplicado: true }), { headers: cors });
+      const cambios = { elearning_estado: "activo", elearning_error: null, ...(ins.id ? { elearning_id: String(ins.id) } : {}) };
+      let tocados = 0;
+      if (ins.id) {
+        const { data, error } = await supabase.from("instructores").update(cambios).eq("elearning_id", String(ins.id)).select("id");
+        if (error) throw new Error(error.message);
+        tocados = data?.length || 0;
+      }
+      if (!tocados && ins.email) {
+        const { data, error } = await supabase.from("instructores").update(cambios).ilike("email", String(ins.email).trim()).select("id");
+        if (error) throw new Error(error.message);
+        tocados = data?.length || 0;
+      }
+      return new Response(JSON.stringify({ ok: true, actualizados: tocados }), { headers: cors });
+    }
+
+    if (action === "push_instructores") {
+      // Panel → e-learning: alta o actualización de instructores con rol de editor de cursos.
+      // Solo administradores. Los datos se leen de la base (no se confía en lo que manda el navegador).
+      const { data: u } = await supabase.from("usuarios").select("rol").ilike("email", emailPanel).maybeSingle();
+      if (u?.rol !== "admin") return new Response(JSON.stringify({ error: "Solo administradores" }), { status: 403, headers: cors });
+      if (!ELEARNING_TOKEN) return new Response(JSON.stringify({ error: "Falta el secret ELEARNING_API_TOKEN" }), { status: 500, headers: cors });
+      const ids: string[] = Array.isArray(body.ids) ? body.ids.slice(0, 60).map(String) : [];
+      if (!ids.length) return new Response(JSON.stringify({ error: "No hay instructores para enviar" }), { status: 400, headers: cors });
+      const { data: lista, error: le } = await supabase.from("instructores").select("*").in("id", ids);
+      if (le) throw new Error(le.message);
+      const resultados: any[] = [];
+      for (const i of lista || []) {
+        if (!i.email) { resultados.push({ id: i.id, ok: false, error: "Sin email" }); continue; }
+        const payload = {
+          panel_id: i.id,
+          dni: i.dni || null,
+          cuit: normCuit(i.cuit),
+          nombre: i.nombre,
+          apellido: i.apellido,
+          email: String(i.email).trim().toLowerCase(),
+          telefono: i.telefono || null,
+          especialidades: (i.especialidad || "").split(",").map((s: string) => s.trim()).filter(Boolean),
+          institucion: i.institucion || null,
+          matricula: i.matricula || null,
+          rol: "instructor",
+          activo: i.activo !== false,
+          enviar_mail_clave: true,
+        };
+        try {
+          const res = await fetch(`${ELEARNING_URL}/api/instructores`, {
+            method: "POST",
+            headers: { "Authorization": `Bearer ${ELEARNING_TOKEN}`, "Accept": "application/json", "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const txt = await res.text();
+          if (res.status === 404 || res.status === 405) {
+            // La ruta todavía no existe en la plataforma: no tiene sentido seguir con el resto
+            resultados.push({ id: i.id, ok: false, error: "La plataforma todavía no tiene la ruta /api/instructores" });
+            return new Response(JSON.stringify({ ok: false, sin_ruta: true, resultados }), { headers: cors });
+          }
+          if (!res.ok) throw new Error(`HTTP ${res.status}: ${txt.slice(0, 200)}`);
+          let j: any = {};
+          try { j = JSON.parse(txt); } catch { /* respuesta sin JSON */ }
+          const eid = j.id ?? j.data?.id ?? j.instructor?.id ?? null;
+          await supabase.from("instructores").update({
+            elearning_id: eid != null ? String(eid) : i.elearning_id,
+            elearning_estado: i.elearning_estado === "activo" ? "activo" : "enviado",
+            elearning_enviado_en: new Date().toISOString(),
+            elearning_error: null,
+          }).eq("id", i.id);
+          resultados.push({ id: i.id, ok: true, elearning_id: eid });
+        } catch (e) {
+          const msg = String((e as Error).message || e).slice(0, 300);
+          await supabase.from("instructores").update({ elearning_estado: "error", elearning_error: msg }).eq("id", i.id);
+          resultados.push({ id: i.id, ok: false, error: msg });
+        }
+      }
+      const ok = resultados.filter((r) => r.ok).length;
+      await logSync(supabase, "push_instructores", ok, resultados.length - ok, `${ok} de ${resultados.length} instructores enviados`);
+      return new Response(JSON.stringify({ ok: true, enviados: ok, resultados }), { headers: cors });
+    }
+
     if (action === "webhook_evento") {
       // Estado de cuenta: alta de cliente, pagos, facturas, suscripciones (spec sección 6)
       const ev = body.evento;

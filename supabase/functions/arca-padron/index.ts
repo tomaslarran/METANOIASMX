@@ -4,9 +4,28 @@
 // Usa el certificado de producción de POINTERS (ARCA_CERT_POINTERS_PROD / ARCA_KEY_POINTERS_PROD) con el servicio
 // ws_sr_constancia_inscripcion autorizado. Se puede apuntar a otro par con ARCA_CERT_PADRON / ARCA_KEY_PADRON.
 // El ticket de WSAA se guarda en arca_tokens (sociedad "PADRON"): ARCA rechaza un segundo login con un ticket vigente.
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { serve as _serveStd } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import forge from "https://esm.sh/node-forge@1.3.1";
+
+// Orígenes del panel que pueden llamar a esta función: la dirección vieja y la nueva conviven durante el
+// cambio de dominio. Se cambia sin redeployar con el secret ORIGENES_PERMITIDOS (lista separada por comas).
+const ORIGENES_PANEL = (Deno.env.get("ORIGENES_PERMITIDOS") ?? "https://tomaslarran.github.io,https://panel.metanoiasme.com").split(",").map((s) => s.trim()).filter(Boolean);
+// deno-lint-ignore no-explicit-any
+function _conOrigenPanel(h: (req: Request, info?: any) => Response | Promise<Response>) {
+  // deno-lint-ignore no-explicit-any
+  return async (req: Request, info?: any): Promise<Response> => {
+    const res = await h(req, info);
+    const o = req.headers.get("Origin") ?? "";
+    if (!o || !ORIGENES_PANEL.includes(o) || res.headers.get("Access-Control-Allow-Origin") !== "https://tomaslarran.github.io") return res;
+    const hs = new Headers(res.headers);
+    hs.set("Access-Control-Allow-Origin", o);
+    hs.append("Vary", "Origin");
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: hs });
+  };
+}
+// deno-lint-ignore no-explicit-any
+const serve = (h: (req: Request) => Response | Promise<Response>) => _serveStd(_conOrigenPanel(h as any));
 
 const cors = {
   "Access-Control-Allow-Origin": "https://tomaslarran.github.io",

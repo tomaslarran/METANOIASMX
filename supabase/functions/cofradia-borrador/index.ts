@@ -1,9 +1,28 @@
+
+// Orígenes del panel que pueden llamar a esta función: la dirección vieja y la nueva conviven durante el
+// cambio de dominio. Se cambia sin redeployar con el secret ORIGENES_PERMITIDOS (lista separada por comas).
+const ORIGENES_PANEL = (Deno.env.get("ORIGENES_PERMITIDOS") ?? "https://tomaslarran.github.io,https://panel.metanoiasme.com").split(",").map((s) => s.trim()).filter(Boolean);
+// deno-lint-ignore no-explicit-any
+function _conOrigenPanel(h: (req: Request, info?: any) => Response | Promise<Response>) {
+  // deno-lint-ignore no-explicit-any
+  return async (req: Request, info?: any): Promise<Response> => {
+    const res = await h(req, info);
+    const o = req.headers.get("Origin") ?? "";
+    if (!o || !ORIGENES_PANEL.includes(o) || res.headers.get("Access-Control-Allow-Origin") !== "https://tomaslarran.github.io") return res;
+    const hs = new Headers(res.headers);
+    hs.set("Access-Control-Allow-Origin", o);
+    hs.append("Vary", "Origin");
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: hs });
+  };
+}
+// deno-lint-ignore no-explicit-any
+const _servirPanel = (h: (req: Request) => Response | Promise<Response>) => Deno.serve(_conOrigenPanel(h as any));
 const cors = {
   "Access-Control-Allow-Origin": "https://tomaslarran.github.io",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-Deno.serve(async (req) => {
+_servirPanel(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
 
   const authHeader = req.headers.get("Authorization");
