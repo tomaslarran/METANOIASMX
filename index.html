@@ -2642,7 +2642,7 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
               <div>
                 <label class="fl">Categoría</label>
-                <select class="fi" id="caja-form-cat">
+                <select class="fi" id="caja-form-cat" onchange="_cajaGastoSugerir()">
                   <option value="">Sin categoría</option>
                   <option value="Inscripciones">Inscripciones</option>
                   <option value="Honorarios">Honorarios</option>
@@ -2657,6 +2657,11 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
                 <label class="fl">Fecha</label>
                 <input class="fi" type="date" id="caja-form-fecha">
               </div>
+            </div>
+            <div id="caja-gasto-wrap" style="display:none;margin-bottom:12px">
+              <label class="fl">Cuenta de gasto (contabilidad)</label>
+              <select class="fi" id="caja-form-cta"></select>
+              <div style="font-size:11px;color:var(--tx3);margin-top:4px">Para gastos sin factura (limpieza, escribana, propinas, gastos menores). Genera el asiento: Debe esta cuenta / Haber caja o banco. Si el pago corresponde a una factura cargada, pagala desde Comprobantes.</div>
             </div>
           </div>
           <!-- Campos transferencia -->
@@ -16919,6 +16924,31 @@ function cajaToggleTipo(tipo){
   const esRet=tipo==="retiro_socio";
   const sw=document.getElementById("caja-socio-wrap");if(sw)sw.style.display=esRet?"":"none";
   if(esRet){_poblarSelectSocios(document.getElementById("caja-form-socio"),null);if(conc)conc.placeholder="Ej: Retiro del mes, adelanto de utilidades...";}
+  const gw=document.getElementById("caja-gasto-wrap");if(gw)gw.style.display=tipo==="egreso"?"":"none";
+  if(tipo==="egreso"){_cajaGastoOpts();if(conc)conc.placeholder="Ej: Limpieza de la oficina, certificación de firmas...";}
+}
+
+// Cuenta de gasto para egresos sueltos de caja (sin factura): sugerencia por categoría
+const _CAJA_GASTO_SUG={Honorarios:"5.2.02.001",Servicios:"5.2.06.001",Impuestos:"5.4.01.004",Sueldos:"5.1.01.001",Proveedores:"5.2.01.001",Otros:"5.2.01.001"};
+async function _cajaGastoOpts(){
+  const sel=document.getElementById("caja-form-cta");if(!sel)return;
+  if(!planCuentas.length)planCuentas=await sb("plan_cuentas?select=*&order=codigo").catch(()=>[]);
+  const soc=cajaSociedad;
+  if(sel.dataset.soc===soc&&sel.options.length>1){_cajaGastoSugerir();return;}
+  const ctas=planDeSociedad(soc).filter(c=>/^5\./.test(c.codigo)&&c.imputable!==false&&c.activa!==false&&c.codigo.split(".").length>=4)
+    .sort((a,b)=>a.codigo.localeCompare(b.codigo));
+  sel.innerHTML=`<option value="">— No contabilizar (ya tiene asiento por otro lado) —</option>`+
+    ctas.map(c=>`<option value="${esc(c.codigo)}">${esc(c.codigo)} · ${esc(c.nombre)}</option>`).join("");
+  sel.dataset.soc=soc;
+  _cajaGastoSugerir(true);
+}
+function _cajaGastoSugerir(forzar){
+  const sel=document.getElementById("caja-form-cta");if(!sel||!sel.options.length)return;
+  if(sel.dataset.tocado==="1"&&!forzar)return;
+  const cat=document.getElementById("caja-form-cat")?.value||"";
+  const cod=_CAJA_GASTO_SUG[cat]||"5.2.01.001";
+  if([...sel.options].some(o=>o.value===cod))sel.value=cod;
+  if(!sel.dataset.l){sel.dataset.l="1";sel.addEventListener("change",()=>{sel.dataset.tocado="1";});}
 }
 
 function cajaPopularTransferOpts(){
@@ -17315,25 +17345,49 @@ Se registra el egreso y el asiento (Debe cuenta particular del socio / Haber ${t
   const fecha=document.getElementById("caja-form-fecha")?.value||new Date().toISOString().split("T")[0];
   const medio=document.getElementById("caja-form-medio")?.value||null;
   const moneda=cajaMoneda;
+  // Egreso sin factura: cuenta de gasto elegida → asiento Debe gasto / Haber caja (o banco, según el medio)
+  const ctaGasto=tipo==="egreso"?(document.getElementById("caja-form-cta")?.value||""):"";
+  if(ctaGasto&&moneda!=="ARS"){toast("Los gastos en dólares todavía se asientan a mano: elegí «No contabilizar» o cargalo en pesos","err");return;}
+  const tMed=medio?_pagoMedioTipo(medio):"efectivo";
+  if(ctaGasto&&medio&&!["efectivo","cuenta_bancaria"].includes(tMed)){toast("Un gasto sin factura tiene que salir de la caja o de una cuenta bancaria","err");return;}
+  const ctaSalida=ctaGasto?(medio?getBancoCodigoPorMedio(medio,cajaSociedad):"1.1.01.001"):null;
 
   try{
-    await sb("caja_movimientos",{method:"POST",body:JSON.stringify({
+    const r=await sb("caja_movimientos",{method:"POST",body:JSON.stringify({
       sociedad:cajaSociedad,fecha,tipo,concepto,categoria:cat||null,
       monto,moneda,medio_pago:medio||null,observaciones:obs,creado_por:loggedUser?.nombre||null
     })});
+    const movId=Array.isArray(r)&&r[0]?r[0].id:null;
+    let avisoAs="";
+    if(ctaGasto){
+      if(!movId)avisoAs=" · ⚠️ sin asiento (no volvió el id del movimiento)";
+      else{
+        if(!planCuentas.length)planCuentas=await sb("plan_cuentas?select=*&order=codigo").catch(()=>[]);
+        const ad={fecha,sociedad:cajaSociedad,tipo:"ajuste",origen:"caja_gasto",origen_id:movId,
+          descripcion:`Gasto sin factura: ${concepto}`.slice(0,250),
+          lineas:[{codigo:ctaGasto,debe:monto,desc:concepto.slice(0,120)},{codigo:ctaSalida,haber:monto,desc:medio?`Salida ${medio}`:"Caja"}]};
+        const as=await generarAsiento(ad).catch(()=>null);
+        if(as?._faltantes){mcfAbrir(as._faltantes,ad);avisoAs=" · faltan cuentas del plan: se abrió el alta";}
+        else if(!(as&&as.id))avisoAs=" · ⚠️ el asiento no se generó";
+        else avisoAs=" con su asiento";
+      }
+    }
     document.getElementById("caja-form-monto").value="";
     document.getElementById("caja-form-concepto").value="";
     document.getElementById("caja-form-obs").value="";
     document.getElementById("caja-form-medio").value="";
-    toast(`${tipo==="ingreso"?"Ingreso":"Egreso"} registrado`,"ok");
+    const selC=document.getElementById("caja-form-cta");if(selC){selC.dataset.tocado="";_cajaGastoSugerir(true);}
+    toast(`${tipo==="ingreso"?"Ingreso":"Egreso"} registrado${avisoAs}`,avisoAs.includes("⚠️")?"err":"ok");
     renderCaja();
   }catch(e){toast("Error: "+e.message,"err");}
 }
 
 async function deleteCajaMovimiento(id){
-  if(!confirm("¿Eliminar este movimiento?"))return;
+  if(!confirm("¿Eliminar este movimiento?\n\nSi tiene un asiento generado desde Caja (gasto sin factura o transferencia), se anula también."))return;
   try{
     await sb(`caja_movimientos?id=eq.${id}`,{method:"DELETE"});
+    // Anular el asiento del gasto o de la transferencia atado a este movimiento (no se borra: queda anulado)
+    await sb(`asientos_contables?origen=in.(caja_gasto,caja_transferencia)&origen_id=eq.${id}&anulado=eq.false`,{method:"PATCH",headers:{"Prefer":"return=minimal"},body:JSON.stringify({anulado:true})}).catch(()=>{});
     toast("Eliminado","ok");
     renderCaja();
   }catch(e){toast("Error","err");}

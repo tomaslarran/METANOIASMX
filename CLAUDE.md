@@ -2532,3 +2532,11 @@ Los commits `6314e63` (botón ✉️ Reenviar comprobante de pago + aviso claro 
 - Ficha del instructor con **DNI y CUIT** propios (antes el DNI de los UNT estaba en Notas; el SQL lo pasa a la columna).
 - Formato para Agustín: sección 7 de `spec_api_elearning_laravel.md`.
 - **Pendiente:** correr `sql_instructores_elearning.sql`; redeployar `sync-elearning` (con Verify JWT desactivado, como está); que Agustín habilite `/api/instructores` y el rol; recién ahí enviar los 50 de la UNT.
+
+### 🧾 Gastos sin factura desde Caja con asiento automático (4 Dic 2026, v168)
+- **Caja → Registrar movimiento → Egreso** ahora muestra **«Cuenta de gasto (contabilidad)»**, con las cuentas imputables 5.x de la sociedad. Al guardar genera el asiento `ajuste`, origen **`caja_gasto`** (atado al id del movimiento): Debe la cuenta elegida / Haber Caja (1.1.01.001) o, si se eligió un medio bancario, la cuenta de ese banco. Antes un egreso suelto movía la caja del panel pero no los libros.
+- Sugerencia por categoría (se puede cambiar): Honorarios → 5.2.02.001 · Servicios → 5.2.06.001 · Impuestos → 5.4.01.004 · Sueldos → 5.1.01.001 · el resto → 5.2.01.001. Opción «No contabilizar» para pagos que ya tienen asiento por otro camino. Rechaza tarjeta y dólares (esos siguen a mano). Los ingresos sueltos siguen sin asiento.
+- **Eliminar** un movimiento de caja anula el asiento `caja_gasto` o `caja_transferencia` atado a él.
+- Pensado para gastos sin comprobante (limpieza, escribana sin factura, gastos menores). Si hay factura, se carga en Comprobantes y se paga desde ahí.
+- Escribana del 27/11 ($40.000, cargada antes del cambio): asiento con `sql_asiento_escribana_sudes.sql` (mismo origen `caja_gasto`).
+- Probado: 15 controles con datos simulados.
