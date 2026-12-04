@@ -6,7 +6,7 @@ Panel web interno para **Metanoia SMX**, empresa de capacitación médica en sim
 
 **Stack:** HTML/CSS/JS monolítico (sin framework) + Supabase (PostgreSQL + Auth + Edge Functions) + GitHub Pages (hosting).
 
-**URL producción:** https://tomaslarran.github.io/METANOIASMX/  
+**URL producción:** https://panel.metanoiasme.com/ (desde el 4 Dic 2026; la vieja https://tomaslarran.github.io/METANOIASMX/ redirige)
 **Repo:** https://github.com/tomaslarran/METANOIASMX  
 **Supabase project:** jppxmdvddvbsvymogvcp.supabase.co
 
@@ -1780,10 +1780,11 @@ CREATE POLICY "Solo autenticados" ON nueva_tabla FOR ALL TO authenticated USING 
 
 ---
 
-## 🌐 Cambio de dominio del panel — EN CURSO (decidido 3 Dic 2026)
+## 🌐 Cambio de dominio del panel — HECHO (4 Dic 2026)
 
 **Decisión (3 Dic 2026, audio de Tomás a Agustín):** gestión en **metanoiasme.com** (`panel.metanoiasme.com`), plataforma e-learning en **metanoiasmx.com**. Las dos bases quedan separadas y se integran por API (propuesta enviada a Agustín: doc «Panel y plataforma e-learning: propuesta de integración», https://claude.ai/artifact/EbDW5e9LEddvG6e7y32smg). No se migra la base del panel a la plataforma ni al revés.
 - ✅ **Código (3 Dic 2026):** `tools/cambio_dominio_cors.ts` (Deno, idempotente) convirtió **41 funciones**: envuelve el handler (`_conOrigenPanel`) y, si la respuesta trae el origen viejo y el pedido vino de un origen permitido, contesta con ese origen (las de `*` no se tocan). Orígenes por defecto: `https://tomaslarran.github.io,https://panel.metanoiasme.com`, cambiables con el secret **`ORIGENES_PERMITIDOS`** sin redeploy. `invitar-usuario` y `recuperar-password` leen el link del mail del secret **`PANEL_URL`**. Reemplaza al viejo `tools/cambio_dominio_mk_cors.js`, que ya no sirve (saltaba funciones con código después del `serve`).
+- ✅ **Hecho el 4 Dic 2026:** (1) las 41 funciones redeployadas y verificadas (OPTIONS con `Origin` nuevo y viejo: las dos responden con su origen); (2) **DNS consolidado en DonWeb**: los nameservers de metanoiasme.com pasaron de Wix (`ns10/ns11.wixdns.net`) a **`ns1/ns2.donweb.com`** (cuenta DonWeb con el mail personal de Tomás, dominio vence 18/12/2027). Zona cargada en DonWeb y comparada registro por registro contra Wix antes del cambio: A `@` 66.97.40.106 (sitio, VPS DonWeb), CNAME `www` → metanoiasme.com, MX 10 aspmx.l.google.com, TXT google-site-verification y SPF de Google, CNAME `_dmarc`/`s1._domainkey`/`s2._domainkey`/`sel1._domainkey`/`sg` → Wix Ascend (email marketing de Wix; sacarlos si se da de baja Wix y poner un DMARC propio), y **CNAME `panel` → tomaslarran.github.io**. En DonWeb el campo Nombre exige el nombre completo (`panel.metanoiasme.com`); (3) **GitHub Pages** con dominio propio `panel.metanoiasme.com` + Enforce HTTPS (certificado Let's Encrypt automático; commit `Create CNAME` de GitHub); la dirección vieja redirige sola; (4) **Supabase Auth**: Site URL `https://panel.metanoiasme.com/`, Redirect URLs viejo + `https://panel.metanoiasme.com/**`; secret `PANEL_URL` cargado. **Pendiente:** avisar al equipo (volver a iniciar sesión, reinstalar la app, el modo claro/oscuro vuelve al predeterminado); más adelante sacar la dirección vieja de `ORIGENES_PERMITIDOS`; evaluar dar de baja el plan Premium del sitio de Wix (no se usa) y arreglar el HTTPS de `www.metanoiasme.com`.
 - **Pendiente, en este orden:** (1) redeployar las 41 funciones (desde GitHub raw, sin tocar «Verify JWT»); hasta que el dominio nuevo exista no cambia nada, así que se pueden ir redeployando de a poco; (2) DonWeb → zona DNS de metanoiasme.com → CNAME `panel` → `tomaslarran.github.io.`; (3) GitHub → Settings → Pages → Custom domain `panel.metanoiasme.com` + Enforce HTTPS; (4) Supabase → Authentication → URL Configuration: Site URL nueva + las dos en Redirect URLs, secret `PANEL_URL=https://panel.metanoiasme.com/`; (5) avisar al equipo (vuelven a iniciar sesión, reinstalan la app). El análisis original sigue abajo.
 
 ### Análisis original (5 Oct 2026)
