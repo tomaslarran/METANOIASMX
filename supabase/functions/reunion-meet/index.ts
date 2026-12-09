@@ -61,6 +61,22 @@ async function gfetch(token: string, url: string, init: RequestInit = {}): Promi
   return d;
 }
 
+// Deja la sala de Meet con acceso abierto (nadie tiene que admitir a los invitados).
+// Devuelve el tipo de acceso final o el motivo por el que Google no lo permitió.
+async function abrirSala(token: string, meetUrl: string): Promise<{ acceso: string; antes?: string; error?: string }> {
+  const code = (meetUrl.match(/meet\.google\.com\/([a-z0-9-]+)/i) || [])[1];
+  if (!code) return { acceso: "desconocido", error: "No se encontró el código de la sala en el link" };
+  try {
+    const sp = await gfetch(token, `https://meet.googleapis.com/v2/spaces/${code}`);
+    const antes = sp?.config?.accessType || "sin dato";
+    if (antes === "OPEN") return { acceso: "OPEN", antes };
+    const upd = await gfetch(token, `https://meet.googleapis.com/v2/${sp.name}?updateMask=config.accessType,config.entryPointAccess`, { method: "PATCH", body: JSON.stringify({ config: { accessType: "OPEN", entryPointAccess: "ALL" } }) });
+    return { acceso: upd?.config?.accessType || "sin dato", antes };
+  } catch (e) {
+    return { acceso: "desconocido", error: (e as Error).message };
+  }
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
 
@@ -82,6 +98,13 @@ serve(async (req) => {
       const token = await googleToken();
       const cal = await gfetch(token, "https://www.googleapis.com/calendar/v3/calendars/primary");
       return new Response(JSON.stringify({ ok: true, organizador: cal.id }), { headers: J });
+    }
+
+    if (accion === "abrir_acceso") {
+      const { data: r } = await supabase.from("reuniones").select("id,meet_url").eq("id", body.reunion_id).maybeSingle();
+      if (!r?.meet_url) throw new Error("La reunión no tiene link de Meet");
+      const token = await googleToken();
+      return new Response(JSON.stringify({ ok: true, ...(await abrirSala(token, r.meet_url)) }), { headers: J });
     }
 
     if (accion === "cancelar") {
@@ -116,11 +139,11 @@ serve(async (req) => {
     const token = await googleToken();
 
     // 1) Sala de Meet con acceso abierto (entra cualquiera con el link, sin que lo admitan)
-    let meetUrl = "", meetCode = "", accesoAbierto = true;
+    let meetUrl = "", meetCode = "", accesoAbierto = true, accesoError = "";
     try {
       const sp = await gfetch(token, "https://meet.googleapis.com/v2/spaces", { method: "POST", body: JSON.stringify({ config: { accessType: "OPEN", entryPointAccess: "ALL" } }) });
       meetUrl = sp.meetingUri || ""; meetCode = sp.meetingCode || "";
-    } catch (_e) { accesoAbierto = false; }
+    } catch (e) { accesoAbierto = false; accesoError = (e as Error).message; }
 
     // 2) Evento en el calendario de la cuenta organizadora; Google manda las invitaciones
     const notas = String(body.descripcion || "").trim();
@@ -157,6 +180,14 @@ serve(async (req) => {
       meetUrl = creado.hangoutLink || ((creado.conferenceData?.entryPoints || []) as any[]).find((p) => p.entryPointType === "video")?.uri || "";
     }
 
+    // Si Calendar armó su propia sala (o la cambió), se intenta abrirla también
+    // deno-lint-ignore no-explicit-any
+    const linkEvento = creado.hangoutLink || ((creado.conferenceData?.entryPoints || []) as any[]).find((p) => p.entryPointType === "video")?.uri || "";
+    if (linkEvento && linkEvento !== meetUrl) meetUrl = linkEvento;
+    const sala = meetUrl ? await abrirSala(token, meetUrl) : { acceso: "desconocido", error: "Sin link" };
+    accesoAbierto = sala.acceso === "OPEN";
+    if (!accesoAbierto && !accesoError) accesoError = sala.error || `La sala quedó con acceso ${sala.acceso}`;
+
     // 3) La reunión queda en el módulo Reuniones
     const fechaLocal = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(inicio);
     const { data: fila, error } = await supabase.from("reuniones").insert({
@@ -175,7 +206,7 @@ serve(async (req) => {
     }).select().single();
     if (error) throw new Error("La reunión se creó en Google pero no se pudo guardar en el panel: " + error.message);
 
-    return new Response(JSON.stringify({ ok: true, reunion: fila, meet_url: meetUrl, acceso_abierto: accesoAbierto, evento_url: creado.htmlLink }), { headers: J });
+    return new Response(JSON.stringify({ ok: true, reunion: fila, meet_url: meetUrl, acceso_abierto: accesoAbierto, acceso_error: accesoError, evento_url: creado.htmlLink }), { headers: J });
   } catch (e) {
     return new Response(JSON.stringify({ error: (e as Error).message }), { status: 400, headers: J });
   }

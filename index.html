@@ -22014,6 +22014,7 @@ function renderReuniones(){
           ${r.estado==="agendada"&&r.meet_url?`<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
             <a class="btn" style="font-size:11px;text-decoration:none" href="${esc(r.meet_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🎥 Unirse</a>
             <button class="btn sec" style="font-size:11px" onclick="event.stopPropagation();arCopiarLink('${r.id}')">📋 Copiar link</button>
+            <button class="btn sec" style="font-size:11px" onclick="event.stopPropagation();arAbrirAcceso('${r.id}')">🔓 Abrir acceso</button>
             <button class="btn sec" style="font-size:11px;color:var(--re)" onclick="event.stopPropagation();arCancelar('${r.id}')">Cancelar reunión</button>
           </div>`:""}
           ${r.resumen?`<div style="font-size:12px;color:var(--tx2);margin-top:6px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${r.resumen}</div>`:""}
@@ -22091,10 +22092,20 @@ async function arCrear(){
     if(res.status===404)throw new Error("La función reunion-meet todavía no está desplegada en Supabase");
     if(!res.ok||!d.ok)throw new Error(d.error||("Error "+res.status));
     closeModal("modal-agendar-reunion");
-    toast(`Reunión agendada · invitaciones enviadas a ${invitados.length}`+(d.acceso_abierto===false?" (acceso según la configuración de Meet)":""),"ok");
+    toast(`Reunión agendada · invitaciones enviadas a ${invitados.length}`,"ok");
+    if(d.acceso_abierto===false) toast("⚠️ La sala de Meet no quedó abierta: los invitados van a tener que pedir permiso para entrar. Motivo: "+(d.acceso_error||"sin detalle"),"err");
     if(d.meet_url&&navigator.clipboard)navigator.clipboard.writeText(d.meet_url).catch(()=>{});
     await loadReuniones();
   }catch(e){toast("No se pudo agendar: "+e.message,"err");b.disabled=false;b.textContent="📅 Crear y enviar invitaciones";}
+}
+async function arAbrirAcceso(id){
+  try{
+    const res=await fetch(`${SB}/functions/v1/reunion-meet`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},body:JSON.stringify({accion:"abrir_acceso",reunion_id:id})});
+    const d=await res.json().catch(()=>({}));
+    if(!res.ok||d.error) throw new Error(d.error||("Error "+res.status));
+    if(d.acceso==="OPEN") toast(d.antes==="OPEN"?"La sala ya estaba abierta: nadie tiene que admitir a los invitados":"Listo: la sala quedó abierta (antes estaba "+d.antes+")","ok");
+    else toast("No se pudo abrir la sala ("+(d.acceso||"?")+"). Motivo: "+(d.error||"sin detalle"),"err");
+  }catch(e){ toast("No se pudo revisar la sala: "+e.message,"err"); }
 }
 function arCopiarLink(id){
   const r=(reuniones||[]).find(x=>x.id===id);if(!r||!r.meet_url)return;
