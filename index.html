@@ -1372,6 +1372,11 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
     <input class="search" id="reun-sq" type="text" placeholder="Buscar reunión..." oninput="reunSearch=this.value;renderReuniones()">
     <button class="si2" onclick="reunSearch='';document.getElementById('reun-sq').value='';renderReuniones()">✕</button>
   </div>
+  <div style="display:flex;gap:6px;margin:-4px 0 8px;flex-wrap:wrap" id="reun-ambito">
+    <button class="btn sm" data-a="" onclick="reunAmbito='';renderReuniones()">Todas</button>
+    <button class="btn sm" data-a="msp" onclick="reunAmbito='msp';renderReuniones()">🏛 Programa de residencias</button>
+    <button class="btn sm" data-a="emp" onclick="reunAmbito='emp';renderReuniones()">🏢 Empresas</button>
+  </div>
   <div id="reuniones-list" style="display:flex;flex-direction:column;gap:12px;margin-top:8px">
     <div class="empty"><div class="ei">🎙️</div>Cargando reuniones...</div>
   </div>
@@ -4216,7 +4221,18 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
     </div>
     <div class="fgrid" style="margin-top:8px">
       <div class="fg"><label class="fl">Duración</label><select class="fs" id="ar-dur" onchange="arChequearHorario()"><option value="30">30 min</option><option value="45">45 min</option><option value="60" selected>1 hora</option><option value="90">1 h 30</option><option value="120">2 horas</option><option value="180">3 horas</option></select></div>
-      <div class="fg"><label class="fl">Sociedad</label><select class="fs" id="ar-soc"><option value="">—</option><option value="SUDES">SUDES</option><option value="POINTERS">POINTERS</option><option value="Ambas">Ambas</option></select></div>
+      <div class="fg"><label class="fl">Sociedad / ámbito</label><select class="fs" id="ar-soc" onchange="arCambioAmbito()"><option value="">—</option><option value="SUDES">SUDES</option><option value="POINTERS">POINTERS</option><option value="Ambas">Ambas</option><option value="MSP">🏛 Programa de residencias (Ministerio)</option></select></div>
+    </div>
+    <div id="ar-msp" style="display:none;margin-top:8px;padding:10px;border:1px solid var(--b);border-radius:8px">
+      <div class="fgrid">
+        <div class="fg"><label class="fl">Residencia (curso)</label><select class="fs" id="ar-msp-curso" onchange="arCambioMspCurso()"></select></div>
+        <div class="fg"><label class="fl">Práctica</label><select class="fs" id="ar-msp-clase" onchange="arCambioMspClase()"></select></div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap">
+        <button type="button" class="btn sec" style="font-size:11px" onclick="arInvitarResidentes()">👥 Invitar a los residentes e instructores</button>
+        <span id="ar-msp-info" style="font-size:11px;color:var(--tx3)"></span>
+      </div>
+      <div style="font-size:11px;color:var(--tx3);margin-top:6px">Vinculada a una práctica, cuando termine la reunión el instructor trae la asistencia de Meet a su planilla, la revisa y la certifica como siempre.</div>
     </div>
     <div id="ar-aviso" style="display:none;margin-top:8px;padding:8px 12px;border-radius:8px;font-size:12px;background:rgba(245,158,11,.12);color:var(--am)"></div>
     <div class="fg" style="margin-top:10px"><label class="fl">Equipo del panel</label>
@@ -21962,7 +21978,7 @@ async function apGuardar(){
 const tareasCurso_global={};
 
 /* ── REUNIONES ── */
-let reuniones=[],reunSearch="";
+let reuniones=[],reunSearch="",reunAmbito="";
 let reunChatHistorial=[];
 
 /* ── COMUNICACIONES ── */
@@ -21986,8 +22002,11 @@ function renderReuniones(){
     return;
   }
   let list=reuniones;
+  document.querySelectorAll("#reun-ambito [data-a]").forEach(b=>b.classList.toggle("pri",b.dataset.a===reunAmbito));
+  if(reunAmbito==="msp")list=list.filter(r=>r.ambito==="msp");
+  else if(reunAmbito==="emp")list=list.filter(r=>r.ambito!=="msp");
   if(reunSearch){const Q=reunSearch.toLowerCase();list=list.filter(r=>(r.titulo||"").toLowerCase().includes(Q)||(r.sociedad||"").toLowerCase().includes(Q)||(r.participantes||[]).join(" ").toLowerCase().includes(Q));}
-  if(!list.length){cont.innerHTML=`<div class="empty"><div class="ei">🔍</div>Sin resultados para "${esc(reunSearch)}"</div>`;return;}
+  if(!list.length){cont.innerHTML=`<div class="empty"><div class="ei">🔍</div>${reunSearch?`Sin resultados para "${esc(reunSearch)}"`:"No hay reuniones en este filtro"}</div>`;return;}
   const estadoInfo={
     listo:{icon:"✅",col:"var(--gr)",txt:"Analizado"},
     procesando:{icon:"⏳",col:"var(--am)",txt:"Procesando..."},
@@ -22006,6 +22025,7 @@ function renderReuniones(){
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <span style="font-weight:700;font-size:14px;color:var(--tx)">${esc(r.titulo)}</span>
             ${r.sociedad?`<span class="badge ${r.sociedad==="SUDES"?"bpr":"bdo"}">${esc(r.sociedad)}</span>`:""}
+            ${r.ambito==="msp"?`<span class="badge" style="background:rgba(16,185,129,.15);color:var(--gr)">🏛 Residencias${r.clase_id?" · práctica":""}</span>`:""}
             <span style="font-size:12px;color:${ei.col}">${ei.icon} ${ei.txt}</span>
           </div>
           <div style="font-size:12px;color:var(--tx3);margin-top:3px">
@@ -22063,13 +22083,67 @@ async function arCargarRespuestas(ids,forzar){
 /* ── Agendar reunión con Google Meet (función reunion-meet) ── */
 function _arHora(iso){try{return new Date(iso).toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit",hourCycle:"h23",timeZone:"America/Argentina/Salta"});}catch(e){return "";}}
 let _arUsuarios=[];
-async function abrirAgendarReunion(){
+// ── Reuniones del programa de residencias (MSP): vincular a una práctica ──
+let _arMsp={cursos:[],clases:[]};
+async function arCambioAmbito(pre){
+  const on=document.getElementById("ar-soc").value==="MSP";
+  document.getElementById("ar-msp").style.display=on?"":"none";
+  if(!on)return;
+  const sc=document.getElementById("ar-msp-curso");
+  if(!_arMsp.cursos.length){
+    sc.innerHTML=`<option value="">Cargando…</option>`;
+    try{_arMsp.cursos=await sb(`cursos?linea_negocio=eq.${encodeURIComponent(MSP_LINEA)}&select=id,nombre,msp_residencia&order=nombre.asc`)||[];}catch(e){_arMsp.cursos=[];}
+  }
+  sc.innerHTML=`<option value="">— Sin residencia (reunión general del programa) —</option>`+_arMsp.cursos.map(c=>`<option value="${c.id}">${esc(c.msp_residencia||c.nombre)}</option>`).join("");
+  if(pre?.curso_id)sc.value=pre.curso_id;
+  await arCambioMspCurso(pre);
+}
+async function arCambioMspCurso(pre){
+  const cid=document.getElementById("ar-msp-curso").value,sel=document.getElementById("ar-msp-clase");
+  _arMsp.clases=[];
+  if(cid){try{_arMsp.clases=(await sb(`curso_clases?curso_id=eq.${cid}&select=id,nombre,fecha,hora_inicio,hora_fin,modulo,certificada_en&order=fecha.asc`)||[]).filter(c=>!c.certificada_en);}catch(e){}}
+  sel.innerHTML=`<option value="">— Sin práctica —</option>`+_arMsp.clases.map(c=>`<option value="${c.id}">${fmt(c.fecha)} · ${esc(c.nombre)}${c.hora_inicio?" · "+String(c.hora_inicio).slice(0,5):""}</option>`).join("");
+  if(pre?.clase_id){sel.value=pre.clase_id;arCambioMspClase();}
+  document.getElementById("ar-msp-info").textContent=cid&&!_arMsp.clases.length?"Esta residencia no tiene prácticas sin certificar: creala en Programa MSP → Prácticas.":"";
+}
+function arCambioMspClase(){
+  const c=_arMsp.clases.find(x=>x.id===document.getElementById("ar-msp-clase").value);if(!c)return;
+  const cur=_arMsp.cursos.find(x=>x.id===document.getElementById("ar-msp-curso").value);
+  document.getElementById("ar-titulo").value=`${c.nombre}${cur?" — "+(cur.msp_residencia||cur.nombre):""}`;
+  if(c.fecha)document.getElementById("ar-fecha").value=c.fecha;
+  if(c.hora_inicio)document.getElementById("ar-hora").value=String(c.hora_inicio).slice(0,5);
+  if(c.hora_inicio&&c.hora_fin){
+    const [a,b]=[c.hora_inicio,c.hora_fin].map(t=>{const [h,m]=String(t).split(":").map(Number);return h*60+(m||0);});
+    const min=b-a,sd=document.getElementById("ar-dur");
+    if(min>0){if(![...sd.options].some(o=>+o.value===min))sd.add(new Option(`${Math.floor(min/60)} h ${min%60?min%60+" min":""}`.trim(),String(min)));sd.value=String(min);}
+  }
+  arChequearHorario();
+}
+async function arInvitarResidentes(){
+  const cid=document.getElementById("ar-msp-curso").value;
+  if(!cid){toast("Elegí la residencia","err");return;}
+  try{
+    const [ins,ci]=await Promise.all([
+      sb(`inscripciones?curso_id=eq.${cid}&select=alumnos(email)`),
+      sb(`curso_instructores?curso_id=eq.${cid}&select=instructores(email)`)]);
+    const mails=[...(ins||[]).map(i=>i.alumnos?.email),...(ci||[]).map(i=>i.instructores?.email)].map(x=>String(x||"").trim().toLowerCase()).filter(x=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
+    const ta=document.getElementById("ar-otros");
+    const ya=ta.value.split(/[\s,;]+/).map(x=>x.trim().toLowerCase()).filter(Boolean);
+    const todos=[...new Set([...ya,...mails])];
+    ta.value=todos.join(", ");
+    const sinMail=(ins||[]).filter(i=>!i.alumnos?.email).length;
+    document.getElementById("ar-msp-info").textContent=`${mails.length} mails agregados`+(sinMail?` · ${sinMail} residente${sinMail===1?"":"s"} sin mail cargado`:"");
+  }catch(e){toast("No se pudieron leer los participantes: "+e.message,"err");}
+}
+async function abrirAgendarReunion(pre){
   document.getElementById("ar-titulo").value="";
   const m=new Date(Date.now()+864e5);
   document.getElementById("ar-fecha").value=m.toISOString().split("T")[0];
   document.getElementById("ar-hora").value="10:00";
   document.getElementById("ar-dur").value="60";
-  document.getElementById("ar-soc").value="";
+  document.getElementById("ar-soc").value=pre?.ambito==="msp"?"MSP":"";
+  document.getElementById("ar-msp-info").textContent="";
+  arCambioAmbito(pre);
   document.getElementById("ar-otros").value="";
   document.getElementById("ar-notas").value="";
   const b=document.getElementById("ar-btn");b.disabled=false;b.textContent="📅 Crear y enviar invitaciones";
@@ -22114,11 +22188,13 @@ async function arCrear(){
   const invitados=[...new Set([...sel.map(u=>u.email.toLowerCase()),...otros.map(x=>x.toLowerCase())])];
   if(!invitados.length){toast("Elegí al menos un invitado","err");return;}
   const participantes=[...sel.map(u=>u.nombre||u.email),...otros];
+  const soc=document.getElementById("ar-soc").value,esMsp=soc==="MSP";
   const b=document.getElementById("ar-btn");b.disabled=true;b.textContent="Creando…";
   try{
     const res=await fetch(`${SB}/functions/v1/reunion-meet`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},
       body:JSON.stringify({accion:"crear",titulo,inicio:ini.toISOString(),duracion_min:+document.getElementById("ar-dur").value||60,invitados,participantes,
-        sociedad:document.getElementById("ar-soc").value||null,descripcion:document.getElementById("ar-notas").value.trim()})});
+        sociedad:esMsp?null:(soc||null),descripcion:document.getElementById("ar-notas").value.trim(),
+        ...(esMsp?{ambito:"msp",curso_id:document.getElementById("ar-msp-curso").value||null,clase_id:document.getElementById("ar-msp-clase").value||null}:{})})});
     const d=await res.json().catch(()=>({}));
     if(res.status===404)throw new Error("La función reunion-meet todavía no está desplegada en Supabase");
     if(!res.ok||!d.ok)throw new Error(d.error||("Error "+res.status));
@@ -22127,6 +22203,7 @@ async function arCrear(){
     if(d.acceso_abierto===false) toast("⚠️ La sala de Meet no quedó abierta: los invitados van a tener que pedir permiso para entrar. Motivo: "+(d.acceso_error||"sin detalle"),"err");
     if(d.meet_url&&navigator.clipboard)navigator.clipboard.writeText(d.meet_url).catch(()=>{});
     await loadReuniones();
+    if(esMsp&&typeof loadMsp==="function")loadMsp().catch(()=>{});
   }catch(e){toast("No se pudo agendar: "+e.message,"err");b.disabled=false;b.textContent="📅 Crear y enviar invitaciones";}
 }
 async function arAbrirAcceso(id){
@@ -33408,6 +33485,7 @@ async function loadMsp(){
         _sbAll(`clase_asistencia?curso_id=${inq}&select=*`),
         _sbAll(`curso_instructores?curso_id=${inq}&select=curso_id,rol,instructor_id,instructores(id,nombre,apellido,email)`)]);
     }else{_msp.ins=[];_msp.clases=[];_msp.asis=[];_msp.cins=[];}
+    _msp.reun=await sb("reuniones?clase_id=not.is.null&estado=neq.cancelada&select=id,clase_id,meet_url,estado,inicio,asistencia_meet,asistencia_meet_en&order=created_at.desc").catch(()=>[]);
     [_msp.vals,_msp.docs,_msp.reprog]=await Promise.all([
       sb("msp_validaciones?select=*&order=created_at.desc").catch(()=>[]),
       sb("msp_documentos?select=*&order=created_at.desc").catch(()=>[]),
@@ -33663,7 +33741,7 @@ function _mspTabPracticas(){
           <td style="padding:6px">${esc(_mspCurso(c.curso_id)?.msp_residencia||"")}</td><td style="padding:6px"><div style="font-weight:600">${esc(c.nombre)}</div><div style="color:var(--tx3);font-size:11px">${esc(c.modulo||"")}${c.sede?" · "+esc(c.sede):""}</div></td>
           <td style="padding:6px">${c.nivel_simulacion||"—"}</td><td style="padding:6px;text-align:right">${pres} / ${ins}</td><td style="padding:6px;text-align:right">${_mspH(h)}</td>
           <td style="padding:6px">${c.certificada_en?`<span style="color:var(--gr);font-weight:700">✓ certificada</span><div style="font-size:10px;color:var(--tx3)">${esc(c.certificada_por||"")}</div>`:`<span style="color:#D97706">pendiente</span>`}</td>
-          <td style="padding:6px"><button class="btn sm" onclick="mspAsistencia('${c.id}')">${_mspPuedeEditar()&&!c.certificada_en?"📝 Asistencia":"Ver"}</button></td></tr>`;}).join("")}</tbody></table></div>`
+          <td style="padding:6px;white-space:nowrap"><button class="btn sm" onclick="mspAsistencia('${c.id}')">${_mspPuedeEditar()&&!c.certificada_en?"📝 Asistencia":"Ver"}</button>${_mspMeetBtn(c)}</td></tr>`;}).join("")}</tbody></table></div>`
       :'<div class="empty">No hay prácticas en este filtro.</div>'}`;
 }
 function mspNuevaPractica(){
@@ -33708,7 +33786,7 @@ function mspAsistencia(claseId){
     <div style="font-size:14px;font-weight:700">${esc(c.nombre)}</div>
     <div style="font-size:12px;color:var(--tx3);margin-bottom:10px">${esc(_mspCurso(c.curso_id)?.msp_residencia||"")} · ${fmt(c.fecha)} · ${String(c.hora_inicio||"").slice(0,5)}–${String(c.hora_fin||"").slice(0,5)} (${_mspH(hc)} h)${c.modulo?" · módulo "+esc(c.modulo):""}${c.nivel_simulacion?" · nivel "+c.nivel_simulacion:""}</div>
     ${c.certificada_en?`<div style="background:#10B98122;border:1px solid #10B981;border-radius:var(--r);padding:8px 10px;font-size:12px;margin-bottom:10px">✓ Certificada por ${esc(c.certificada_por||"")} el ${fmt(String(c.certificada_en).slice(0,10))}. ${_mspEsAdmin()?`<button class="btn sm" onclick="mspReabrirPractica('${c.id}')">Reabrir</button>`:""}</div>`:""}
-    ${editable?`<div style="display:flex;gap:8px;margin-bottom:8px"><button class="btn sm" onclick="_mspAs.filas.forEach(f=>{if(f.padron&&!f.repite)f.presente=true});_mspRenderAsis()">Marcar todos presentes</button></div>`:""}
+    ${editable?`<div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap"><button class="btn sm" onclick="_mspAs.filas.forEach(f=>{if(f.padron&&!f.repite)f.presente=true});_mspRenderAsis()">Marcar todos presentes</button>${_mspReunDeClase(c.id)?`<button class="btn sm" onclick="mspTraerMeet()">🎥 Traer asistencia de Meet</button>`:""}</div><div id="mspa-meet"></div>`:""}
     <div id="mspa-tabla"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap">
       <button class="btn" onclick="document.getElementById('modal-mspa').remove()">Cerrar</button>
@@ -33728,7 +33806,7 @@ function _mspRenderAsis(){
       const aviso=!f.padron?"⛔ fuera del padrón en esta fecha":f.repite?"⛔ ya cursó este módulo":excede?`⛔ supera ${f.tope} h`:"";
       return`<tr style="border-bottom:1px solid var(--b2);${bloq?"opacity:.6":""}">
         <td style="padding:5px"><input type="checkbox" ${f.presente?"checked":""} ${dis} ${bloq?"disabled":""} onchange="_mspAs.filas[${i}].presente=this.checked;_mspRenderAsis()"></td>
-        <td style="padding:5px;font-weight:600">${esc(f.al.apellido||"")}, ${esc(f.al.nombre||"")}<div style="font-weight:400;color:var(--tx3);font-size:10px">${esc(f.al.msp_anio||"")} ${esc(f.al.dni||"")}</div></td>
+        <td style="padding:5px;font-weight:600">${esc(f.al.apellido||"")}, ${esc(f.al.nombre||"")}<div style="font-weight:400;color:var(--tx3);font-size:10px">${esc(f.al.msp_anio||"")} ${esc(f.al.dni||"")}</div>${f.meet?`<div style="font-weight:400;font-size:10px;color:${f.meet.alerta?"#D97706":"var(--gr)"}">🎥 «${esc(f.meet.nombre)}» · ${f.meet.minutos} min conectado${f.meet.alerta?" · "+esc(f.meet.alerta):""}</div>`:""}</td>
         <td style="padding:5px"><input class="fi" type="time" style="max-width:100px" value="${esc(f.ingreso)}" ${dis} onchange="_mspAs.filas[${i}].ingreso=this.value;_mspRenderAsis()"></td>
         <td style="padding:5px"><input class="fi" type="time" style="max-width:100px" value="${esc(f.egreso)}" ${dis} onchange="_mspAs.filas[${i}].egreso=this.value;_mspRenderAsis()"></td>
         <td style="padding:5px"><input type="checkbox" ${f.efectiva?"checked":""} ${dis} onchange="_mspAs.filas[${i}].efectiva=this.checked;_mspRenderAsis()"></td>
@@ -33736,6 +33814,82 @@ function _mspRenderAsis(){
         <td style="padding:5px;${excede?"color:#EF4444;font-weight:700":""}">${_mspH(acum)} / ${f.tope}</td>
         <td style="padding:5px">${aviso?`<span style="color:#EF4444;font-size:11px">${aviso}</span>`:(!f.presente?`<input class="fi" style="min-width:140px" placeholder="Motivo" value="${esc(f.motivo)}" ${dis} oninput="_mspAs.filas[${i}].motivo=this.value">`:"")}</td></tr>`;}).join("")}</tbody></table></div>
     <div style="font-size:11px;color:var(--tx3);margin-top:6px">Las horas solo cuentan con participación efectiva y dentro del padrón. Tope: ${_msp.per.horas_periodo_participante} h por participante en el período.</div>`;
+}
+// ── Asistencia desde Google Meet (prácticas hechas por videollamada) ──
+const _mspReunDeClase=id=>(_msp.reun||[]).find(r=>r.clase_id===id&&r.meet_url);
+function _mspMeetBtn(c){
+  const r=_mspReunDeClase(c.id);
+  if(r)return ` <a class="btn sm" style="text-decoration:none" href="${esc(r.meet_url)}" target="_blank" rel="noopener" title="Abrir la reunión de Meet de esta práctica">🎥</a>`;
+  if(_mspEsAdmin()&&!c.certificada_en)return ` <button class="btn sm" title="Agendar esta práctica por Google Meet" onclick="mspAgendarMeet('${c.id}')">🎥 Meet</button>`;
+  return "";
+}
+function mspAgendarMeet(claseId){
+  const c=_msp.clases.find(x=>x.id===claseId);if(!c)return;
+  abrirAgendarReunion({ambito:"msp",curso_id:c.curso_id,clase_id:c.id});
+}
+// Empareja un nombre de Meet con un residente del curso (apellido + algún nombre; si no hay uno solo, no adivina)
+const _mspTokens=s=>_mspNorm(s).replace(/[^a-zñ0-9 ]/g," ").split(/\s+/).filter(t=>t.length>1);
+function _mspMatchMeet(nombre,filas,usadas){
+  const tk=_mspTokens(nombre);
+  if(!tk.length)return -1;
+  const score=f=>{
+    const ap=_mspTokens(f.al.apellido),no=_mspTokens(f.al.nombre);
+    const apOk=ap.length&&ap.some(t=>tk.includes(t)),noOk=no.some(t=>tk.includes(t));
+    return apOk&&noOk?2:apOk?1:0;
+  };
+  const sc=filas.map((f,i)=>usadas.has(i)?0:score(f));
+  const mx=Math.max(0,...sc);if(!mx)return -1;
+  const cands=sc.map((v,i)=>v===mx?i:-1).filter(i=>i>=0);
+  return cands.length===1?cands[0]:-1;
+}
+async function mspTraerMeet(){
+  const c=_mspAs.clase,r=_mspReunDeClase(c.id),box=document.getElementById("mspa-meet");if(!r||!box)return;
+  box.innerHTML='<div style="font-size:12px;color:var(--tx3);margin-bottom:8px">Consultando a Google Meet…</div>';
+  try{
+    const res=await fetch(`${SB}/functions/v1/reunion-meet`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},body:JSON.stringify({accion:"asistencia_meet",reunion_id:r.id})});
+    const d=await res.json().catch(()=>({}));
+    if(!res.ok||d.error)throw new Error(d.error||("Error "+res.status));
+    if(!d.registros){box.innerHTML='<div style="font-size:12px;color:#D97706;margin-bottom:8px">Meet todavía no tiene registro de esta reunión: aparece unos minutos después de que termina.</div>';return;}
+    const hi=String(c.hora_inicio||"").slice(0,5),hf=String(c.hora_fin||"").slice(0,5);
+    const usadas=new Set(),sin=[];
+    _mspAs.filas.forEach(f=>{delete f.meet;});
+    for(const p of d.asistencia||[]){
+      const i=_mspMatchMeet(p.nombre,_mspAs.filas,usadas);
+      if(i<0){sin.push(p);continue;}
+      usadas.add(i);_mspAplicarMeet(_mspAs.filas[i],p,hi,hf);
+    }
+    _mspAs.meetSin=sin;
+    _mspRenderAsis();_mspRenderMeetSin(d.terminada);
+  }catch(e){box.innerHTML=`<div style="font-size:12px;color:#EF4444;margin-bottom:8px">No se pudo traer la asistencia: ${esc(e.message)}</div>`;}
+}
+// Ingreso y egreso dentro del horario de la práctica; avisa si estuvo conectado bastante menos que ese lapso
+function _mspAplicarMeet(f,p,hi,hf){
+  let ing=p.inicio?_arHora(p.inicio):hi,egr=p.fin?_arHora(p.fin):hf;
+  if(hi&&ing<hi)ing=hi; if(hf&&(egr>hf||!p.fin))egr=hf;
+  const lapso=Math.round(_mspHorasEntre(ing,egr)*60);
+  let alerta="";
+  if(lapso<=0)alerta="entró fuera del horario de la práctica";
+  else if(p.minutos<lapso-10)alerta=`conectado ${p.minutos} de ${lapso} min: revisá el horario`;
+  f.meet={nombre:p.nombre,minutos:p.minutos,alerta};
+  f.metodo="meet";
+  if(lapso>0&&f.padron&&!f.repite){f.presente=true;f.ingreso=ing;f.egreso=egr;}
+}
+function _mspRenderMeetSin(terminada){
+  const box=document.getElementById("mspa-meet");if(!box)return;
+  const sin=_mspAs.meetSin||[],asign=_mspAs.filas.filter(f=>f.meet).length;
+  const opts=_mspAs.filas.map((f,i)=>f.meet?"":`<option value="${i}">${esc(f.al.apellido||"")}, ${esc(f.al.nombre||"")}</option>`).join("");
+  box.innerHTML=`<div style="background:var(--s2);border:1px solid var(--b);border-radius:var(--r);padding:8px 10px;font-size:12px;margin-bottom:8px">
+    🎥 Meet: ${asign} residente${asign===1?"":"s"} reconocido${asign===1?"":"s"}${terminada===false?" · <b>la reunión sigue en curso</b>, volvé a traerla al terminar":""}. Revisá los horarios antes de certificar.
+    ${sin.length?`<div style="margin-top:6px;color:var(--tx2)">Entraron y no se pudieron reconocer (asignalos a mano o ignoralos si son instructores o invitados):</div>${sin.map((p,k)=>`<div style="display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap"><span>«${esc(p.nombre)}» · ${p.minutos} min</span><select class="fi sel" style="max-width:240px;padding:2px 6px" onchange="mspAsignarMeet(${k},this.value)"><option value="">— Asignar a… —</option>${opts}</select></div>`).join("")}`:""}
+  </div>`;
+}
+function mspAsignarMeet(k,idx){
+  if(idx==="")return;
+  const p=(_mspAs.meetSin||[])[k],f=_mspAs.filas[+idx];if(!p||!f)return;
+  const c=_mspAs.clase;
+  _mspAplicarMeet(f,p,String(c.hora_inicio||"").slice(0,5),String(c.hora_fin||"").slice(0,5));
+  _mspAs.meetSin.splice(k,1);
+  _mspRenderAsis();_mspRenderMeetSin();
 }
 async function mspGuardarAsistencia(certificar){
   const c=_mspAs.clase;
@@ -33745,7 +33899,7 @@ async function mspGuardarAsistencia(certificar){
   if(_mspAs.filas.some(f=>f.presente&&_mspHorasEntre(f.ingreso,f.egreso)<=0)){toast("Revisá ingreso y egreso de los presentes","err");return;}
   if(certificar&&!confirm("Al certificar, la práctica queda cerrada y cuenta para el certificado mensual. ¿Certificar?"))return;
   const body=_mspAs.filas.map(f=>({clase_id:c.id,curso_id:c.curso_id,alumno_id:f.al.id,presente:f.presente,ingreso:f.presente?f.ingreso||null:null,egreso:f.presente?f.egreso||null:null,
-    horas_efectivas:f.presente&&f.efectiva?_mspHorasEntre(f.ingreso,f.egreso):0,participacion_efectiva:f.efectiva,motivo_ausencia:f.presente?null:(f.motivo||null),metodo:"instructor",marcado_por:loggedUser?.nombre||null,marcado_en:new Date().toISOString()}));
+    horas_efectivas:f.presente&&f.efectiva?_mspHorasEntre(f.ingreso,f.egreso):0,participacion_efectiva:f.efectiva,motivo_ausencia:f.presente?null:(f.motivo||null),metodo:f.metodo||"instructor",marcado_por:loggedUser?.nombre||null,marcado_en:new Date().toISOString()}));
   try{
     await sb("clase_asistencia?on_conflict=clase_id,alumno_id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=representation"},body:JSON.stringify(body)});
     if(certificar)await sb(`curso_clases?id=eq.${c.id}`,{method:"PATCH",body:JSON.stringify({certificada_por:loggedUser?.nombre||null,certificada_en:new Date().toISOString()})});

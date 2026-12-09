@@ -88,11 +88,75 @@ serve(async (req) => {
 
   const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const { data: usr } = await supabase.from("usuarios").select("nombre,rol,estado").ilike("email", user.email ?? "").maybeSingle();
-  if (!usr || usr.rol !== "admin" || (usr.estado && usr.estado !== "activo")) return new Response(JSON.stringify({ error: "Solo los administradores pueden agendar reuniones" }), { status: 403, headers: J });
+  // deno-lint-ignore no-explicit-any
+  const body: any = await req.json().catch(() => ({}));
+  const accion = body.accion || "crear";
+  const activo = !!usr && (!usr.estado || usr.estado === "activo");
+  // Los instructores solo pueden traer la asistencia de Meet de una práctica del programa (la revisan y certifican ellos)
+  const permitido = activo && (usr!.rol === "admin" || (usr!.rol === "instructor" && accion === "asistencia_meet"));
+  if (!permitido) return new Response(JSON.stringify({ error: "Solo los administradores pueden agendar reuniones" }), { status: 403, headers: J });
 
   try {
-    const body = await req.json().catch(() => ({}));
-    const accion = body.accion || "crear";
+    if (accion === "asistencia_meet") {
+      // Quién entró de verdad a la reunión: lo informa Meet cuando termina (registros de conferencia)
+      const q = supabase.from("reuniones").select("id,meet_url,inicio,duracion_min,ambito,clase_id");
+      const { data: r } = body.reunion_id ? await q.eq("id", body.reunion_id).maybeSingle() : await q.eq("clase_id", body.clase_id || "").order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (!r) throw new Error("No hay reunión de Meet vinculada");
+      if (usr!.rol !== "admin" && r.ambito !== "msp") throw new Error("Solo reuniones del programa de residencias");
+      const code = (String(r.meet_url || "").match(/meet\.google\.com\/([a-z0-9-]+)/i) || [])[1];
+      if (!code) throw new Error("La reunión no tiene link de Meet");
+      const token = await googleToken();
+      let recs;
+      try {
+        recs = await gfetch(token, `https://meet.googleapis.com/v2/conferenceRecords?filter=${encodeURIComponent(`space.meeting_code = "${code}"`)}`);
+      } catch (e) {
+        const st = e instanceof GoogleError ? e.status : 0;
+        if (st === 403) throw new Error("Google no deja leer la asistencia con el permiso actual: hay que regenerar el token sumando https://www.googleapis.com/auth/meetings.space.readonly (" + (e as Error).message + ")");
+        throw e;
+      }
+      // deno-lint-ignore no-explicit-any
+      const registros: any[] = recs.conferenceRecords || [];
+      // deno-lint-ignore no-explicit-any
+      const porPersona = new Map<string, any>();
+      for (const cr of registros) {
+        let pageToken = "";
+        do {
+          const pp = await gfetch(token, `https://meet.googleapis.com/v2/${cr.name}/participants?pageSize=250${pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : ""}`);
+          for (const p of pp.participants || []) {
+            const su = p.signedinUser, an = p.anonymousUser, ph = p.phoneUser;
+            const nombre = su?.displayName || an?.displayName || ph?.displayName || "Sin nombre";
+            const tipo = su ? "google" : an ? "anonimo" : ph ? "telefono" : "otro";
+            const clave = su?.user || `${tipo}:${nombre.toLowerCase()}`;
+            // Tiempo realmente conectado: suma de las sesiones (si alguien se cae y vuelve, no cuenta el hueco)
+            let seg = 0, ini = p.earliestStartTime, fin = p.latestEndTime;
+            try {
+              const ss = await gfetch(token, `https://meet.googleapis.com/v2/${p.name}/participantSessions?pageSize=100`);
+              for (const s of ss.participantSessions || []) {
+                const a = new Date(s.startTime).getTime(), b = s.endTime ? new Date(s.endTime).getTime() : Date.now();
+                if (!isNaN(a) && !isNaN(b) && b > a) seg += (b - a) / 1000;
+              }
+            } catch (_e) {
+              const a = new Date(ini).getTime(), b = fin ? new Date(fin).getTime() : Date.now();
+              if (!isNaN(a) && !isNaN(b) && b > a) seg = (b - a) / 1000;
+            }
+            const prev = porPersona.get(clave);
+            if (prev) {
+              prev.minutos += seg / 60;
+              if (ini && (!prev.inicio || ini < prev.inicio)) prev.inicio = ini;
+              if (fin && (!prev.fin || fin > prev.fin)) prev.fin = fin;
+              if (!fin) prev.conectado = true;
+            } else {
+              porPersona.set(clave, { nombre, tipo, usuario: su?.user || null, inicio: ini || null, fin: fin || null, minutos: seg / 60, conectado: !fin });
+            }
+          }
+          pageToken = pp.nextPageToken || "";
+        } while (pageToken);
+      }
+      const asistencia = [...porPersona.values()].map((x) => ({ ...x, minutos: Math.round(x.minutos) })).sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)));
+      const terminada = registros.length > 0 && registros.every((cr) => !!cr.endTime);
+      await supabase.from("reuniones").update({ asistencia_meet: asistencia, asistencia_meet_en: new Date().toISOString() }).eq("id", r.id);
+      return new Response(JSON.stringify({ ok: true, reunion_id: r.id, registros: registros.length, terminada, asistencia }), { headers: J });
+    }
 
     if (accion === "estado") {
       const token = await googleToken();
@@ -144,6 +208,10 @@ serve(async (req) => {
     }
 
     if (accion !== "crear") throw new Error("Acción desconocida");
+    if (body.ambito === "msp") {
+      const { error: eCol } = await supabase.from("reuniones").select("ambito,clase_id,curso_id").limit(1);
+      if (eCol) throw new Error("Falta correr sql_reuniones_msp.sql en Supabase para vincular reuniones al programa");
+    }
 
     const titulo = String(body.titulo || "").trim();
     if (!titulo) throw new Error("Falta el título");
@@ -219,6 +287,8 @@ serve(async (req) => {
       participantes: Array.isArray(body.participantes) && body.participantes.length ? body.participantes : invitados,
       invitados,
       sociedad: body.sociedad || null,
+      // Solo se mandan si es del programa: así las demás reuniones andan aunque falte el SQL
+      ...(body.ambito === "msp" ? { ambito: "msp", curso_id: body.curso_id || null, clase_id: body.clase_id || null } : {}),
       notas: notas || null,
       estado: "agendada",
       meet_url: meetUrl || null,
