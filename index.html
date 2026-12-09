@@ -22045,7 +22045,7 @@ async function abrirAgendarReunion(){
   const cont=document.getElementById("ar-usuarios");
   cont.innerHTML=`<span style="font-size:12px;color:var(--tx3)">Cargando…</span>`;
   try{
-    _arUsuarios=((await sb("usuarios?select=nombre,email,rol,activo&order=nombre"))||[]).filter(u=>u.email&&u.activo!==false&&!["proveedor","ministerio"].includes(u.rol));
+    _arUsuarios=((await sb("usuarios?select=nombre,email,rol,estado&order=nombre"))||[]).filter(u=>u.email&&u.estado==="activo"&&!["proveedor","ministerio"].includes(u.rol));
   }catch(e){_arUsuarios=[];}
   cont.innerHTML=_arUsuarios.length?_arUsuarios.map((u,i)=>`<label style="display:flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid var(--b);border-radius:14px;font-size:12px;cursor:pointer"><input type="checkbox" class="ar-u" value="${i}"> ${esc(u.nombre||u.email)}</label>`).join(""):`<span style="font-size:12px;color:var(--tx3)">Sin usuarios</span>`;
   arChequearHorario();

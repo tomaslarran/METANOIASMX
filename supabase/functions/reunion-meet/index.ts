@@ -71,8 +71,8 @@ serve(async (req) => {
   if (!user) return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: J });
 
   const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-  const { data: usr } = await supabase.from("usuarios").select("nombre,rol,activo").ilike("email", user.email ?? "").maybeSingle();
-  if (!usr || usr.activo === false || usr.rol !== "admin") return new Response(JSON.stringify({ error: "Solo los administradores pueden agendar reuniones" }), { status: 403, headers: J });
+  const { data: usr } = await supabase.from("usuarios").select("nombre,rol,estado").ilike("email", user.email ?? "").maybeSingle();
+  if (!usr || usr.rol !== "admin" || (usr.estado && usr.estado !== "activo")) return new Response(JSON.stringify({ error: "Solo los administradores pueden agendar reuniones" }), { status: 403, headers: J });
 
   try {
     const body = await req.json().catch(() => ({}));
