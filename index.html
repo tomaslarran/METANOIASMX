@@ -1349,6 +1349,7 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
     </div>
     <div class="pgh-right" style="display:flex;gap:8px">
       <button class="btn sec" onclick="toggleReunionesAgente()" id="btn-agente-reuniones">🤖 Agente</button>
+      <button class="btn sec" onclick="abrirAgendarReunion()">📅 Agendar con Meet</button>
       <button class="btn" onclick="openAddReunion()">+ Nueva reunión</button>
     </div>
   </div>
@@ -4200,6 +4201,33 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
     <div class="ma" style="margin-top:16px">
       <button class="bc" onclick="closeModal('modal-reunion')">Cancelar</button>
       <button class="bk" id="mr-btn-procesar" onclick="mrProcesar()">🎙️ Procesar reunión</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══ MODAL AGENDAR REUNIÓN (Google Meet) ══ -->
+<div class="mov" id="modal-agendar-reunion" onclick="if(event.target===this&&_movDown===this)closeModal('modal-agendar-reunion')">
+  <div class="modal" style="max-width:580px">
+    <div class="mt"><span>📅 Agendar reunión con Google Meet</span><button class="mt-close" onclick="closeModal('modal-agendar-reunion')">✕</button></div>
+    <div class="fg"><label class="fl">Título *</label><input class="fi" id="ar-titulo" type="text" placeholder="Ej: Cierre de noviembre con Auren"></div>
+    <div class="fgrid" style="margin-top:8px">
+      <div class="fg"><label class="fl">Fecha *</label><input class="fi" id="ar-fecha" type="date" oninput="arChequearHorario()"></div>
+      <div class="fg"><label class="fl">Hora (Salta) *</label><input class="fi" id="ar-hora" type="time" step="300" oninput="arChequearHorario()"></div>
+    </div>
+    <div class="fgrid" style="margin-top:8px">
+      <div class="fg"><label class="fl">Duración</label><select class="fs" id="ar-dur" onchange="arChequearHorario()"><option value="30">30 min</option><option value="45">45 min</option><option value="60" selected>1 hora</option><option value="90">1 h 30</option><option value="120">2 horas</option><option value="180">3 horas</option></select></div>
+      <div class="fg"><label class="fl">Sociedad</label><select class="fs" id="ar-soc"><option value="">—</option><option value="SUDES">SUDES</option><option value="POINTERS">POINTERS</option><option value="Ambas">Ambas</option></select></div>
+    </div>
+    <div id="ar-aviso" style="display:none;margin-top:8px;padding:8px 12px;border-radius:8px;font-size:12px;background:rgba(245,158,11,.12);color:var(--am)"></div>
+    <div class="fg" style="margin-top:10px"><label class="fl">Equipo del panel</label>
+      <div id="ar-usuarios" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+    </div>
+    <div class="fg" style="margin-top:8px"><label class="fl">Otros invitados (mails separados por coma o renglón)</label><textarea class="fi fta" id="ar-otros" placeholder="instructor@gmail.com, contadora@estudio.com" style="min-height:46px"></textarea></div>
+    <div class="fg" style="margin-top:8px"><label class="fl">Temario / notas (va en la invitación)</label><textarea class="fi fta" id="ar-notas" placeholder="Temas a tratar..." style="min-height:52px"></textarea></div>
+    <div style="font-size:11px;color:var(--tx3);margin-top:8px">La reunión se crea desde info@metanoiasme.com con acceso abierto: cualquiera con el link entra sin esperar a que lo admitan. Google manda la invitación a cada mail.</div>
+    <div class="ma" style="margin-top:14px">
+      <button class="bc" onclick="closeModal('modal-agendar-reunion')">Cancelar</button>
+      <button class="bk" id="ar-btn" onclick="arCrear()">📅 Crear y enviar invitaciones</button>
     </div>
   </div>
 </div>
@@ -21965,22 +21993,29 @@ function renderReuniones(){
     procesando:{icon:"⏳",col:"var(--am)",txt:"Procesando..."},
     pendiente:{icon:"🕐",col:"var(--tx3)",txt:"Pendiente"},
     error:{icon:"❌",col:"var(--re)",txt:"Error"},
+    agendada:{icon:"📅",col:"var(--ac)",txt:"Agendada"},
+    cancelada:{icon:"🚫",col:"var(--tx3)",txt:"Cancelada"},
   };
   cont.innerHTML=list.map(r=>{
     const ei=estadoInfo[r.estado]||estadoInfo.pendiente;
     const partic=(r.participantes||[]).join(", ");
     return `<div class="card" style="cursor:pointer" onclick="verDetalleReunion('${r.id}')">
       <div style="display:flex;align-items:flex-start;gap:12px">
-        <div style="font-size:24px;flex-shrink:0">🎙️</div>
+        <div style="font-size:24px;flex-shrink:0">${r.estado==="agendada"||r.estado==="cancelada"?"📅":"🎙️"}</div>
         <div style="flex:1;min-width:0">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <span style="font-weight:700;font-size:14px;color:var(--tx)">${r.titulo}</span>
-            <span class="badge ${r.sociedad==="SUDES"?"bpr":"bdo"}">${r.sociedad}</span>
+            <span style="font-weight:700;font-size:14px;color:var(--tx)">${esc(r.titulo)}</span>
+            ${r.sociedad?`<span class="badge ${r.sociedad==="SUDES"?"bpr":"bdo"}">${esc(r.sociedad)}</span>`:""}
             <span style="font-size:12px;color:${ei.col}">${ei.icon} ${ei.txt}</span>
           </div>
           <div style="font-size:12px;color:var(--tx3);margin-top:3px">
-            ${r.fecha?fmt(r.fecha):"Sin fecha"}${r.duracion_min?` · ${r.duracion_min} min`:""}${partic?" · "+partic:""}
+            ${r.fecha?fmt(r.fecha):"Sin fecha"}${r.inicio?" · "+_arHora(r.inicio)+" hs":""}${r.duracion_min?` · ${r.duracion_min} min`:""}${partic?" · "+esc(partic):""}
           </div>
+          ${r.estado==="agendada"&&r.meet_url?`<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+            <a class="btn" style="font-size:11px;text-decoration:none" href="${esc(r.meet_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🎥 Unirse</a>
+            <button class="btn sec" style="font-size:11px" onclick="event.stopPropagation();arCopiarLink('${r.id}')">📋 Copiar link</button>
+            <button class="btn sec" style="font-size:11px;color:var(--re)" onclick="event.stopPropagation();arCancelar('${r.id}')">Cancelar reunión</button>
+          </div>`:""}
           ${r.resumen?`<div style="font-size:12px;color:var(--tx2);margin-top:6px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${r.resumen}</div>`:""}
           ${r.estado==="procesando"?`<div style="margin-top:8px"><button class="btn" style="font-size:11px" onclick="event.stopPropagation();mrActualizar('${r.id}')">🔄 Actualizar estado</button></div>`:""}
         </div>
@@ -21991,6 +22026,90 @@ function renderReuniones(){
       </div>
     </div>`;
   }).join("");
+}
+
+/* ── Agendar reunión con Google Meet (función reunion-meet) ── */
+function _arHora(iso){try{return new Date(iso).toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit",hourCycle:"h23",timeZone:"America/Argentina/Salta"});}catch(e){return "";}}
+let _arUsuarios=[];
+async function abrirAgendarReunion(){
+  document.getElementById("ar-titulo").value="";
+  const m=new Date(Date.now()+864e5);
+  document.getElementById("ar-fecha").value=m.toISOString().split("T")[0];
+  document.getElementById("ar-hora").value="10:00";
+  document.getElementById("ar-dur").value="60";
+  document.getElementById("ar-soc").value="";
+  document.getElementById("ar-otros").value="";
+  document.getElementById("ar-notas").value="";
+  const b=document.getElementById("ar-btn");b.disabled=false;b.textContent="📅 Crear y enviar invitaciones";
+  openModal("modal-agendar-reunion");
+  const cont=document.getElementById("ar-usuarios");
+  cont.innerHTML=`<span style="font-size:12px;color:var(--tx3)">Cargando…</span>`;
+  try{
+    _arUsuarios=((await sb("usuarios?select=nombre,email,rol,activo&order=nombre"))||[]).filter(u=>u.email&&u.activo!==false&&!["proveedor","ministerio"].includes(u.rol));
+  }catch(e){_arUsuarios=[];}
+  cont.innerHTML=_arUsuarios.length?_arUsuarios.map((u,i)=>`<label style="display:flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid var(--b);border-radius:14px;font-size:12px;cursor:pointer"><input type="checkbox" class="ar-u" value="${i}"> ${esc(u.nombre||u.email)}</label>`).join(""):`<span style="font-size:12px;color:var(--tx3)">Sin usuarios</span>`;
+  arChequearHorario();
+}
+function _arInicio(){
+  const f=document.getElementById("ar-fecha").value,h=document.getElementById("ar-hora").value;
+  if(!f||!h)return null;
+  const d=new Date(`${f}T${h}:00-03:00`); // Salta: UTC-3, sin horario de verano
+  return isNaN(d.getTime())?null:d;
+}
+function arChequearHorario(){
+  const av=document.getElementById("ar-aviso");if(!av)return;
+  const ini=_arInicio();const msgs=[];
+  if(ini){
+    const dur=+document.getElementById("ar-dur").value||60,fin=new Date(ini.getTime()+dur*6e4);
+    if(ini.getTime()<Date.now())msgs.push("La fecha y hora ya pasaron.");
+    const dow=new Date(document.getElementById("ar-fecha").value+"T12:00:00").getDay();
+    if(dow===0||dow===6)msgs.push("Es fin de semana.");
+    (reuniones||[]).filter(r=>r.estado==="agendada"&&r.inicio).forEach(r=>{
+      const a=new Date(r.inicio),b=new Date(a.getTime()+(r.duracion_min||60)*6e4);
+      if(ini<b&&fin>a)msgs.push(`Se superpone con «${esc(r.titulo)}» (${_arHora(r.inicio)} hs).`);
+    });
+  }
+  av.style.display=msgs.length?"":"none";av.innerHTML="⚠️ "+msgs.join(" ");
+}
+async function arCrear(){
+  const titulo=document.getElementById("ar-titulo").value.trim();
+  if(!titulo){toast("Poné un título","err");return;}
+  const ini=_arInicio();if(!ini){toast("Elegí fecha y hora","err");return;}
+  const sel=[...document.querySelectorAll(".ar-u:checked")].map(c=>_arUsuarios[+c.value]).filter(Boolean);
+  const otros=document.getElementById("ar-otros").value.split(/[\s,;]+/).map(x=>x.trim()).filter(Boolean);
+  const malos=otros.filter(x=>!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
+  if(malos.length){toast("Mails inválidos: "+malos.join(", "),"err");return;}
+  const invitados=[...new Set([...sel.map(u=>u.email.toLowerCase()),...otros.map(x=>x.toLowerCase())])];
+  if(!invitados.length){toast("Elegí al menos un invitado","err");return;}
+  const participantes=[...sel.map(u=>u.nombre||u.email),...otros];
+  const b=document.getElementById("ar-btn");b.disabled=true;b.textContent="Creando…";
+  try{
+    const res=await fetch(`${SB}/functions/v1/reunion-meet`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},
+      body:JSON.stringify({accion:"crear",titulo,inicio:ini.toISOString(),duracion_min:+document.getElementById("ar-dur").value||60,invitados,participantes,
+        sociedad:document.getElementById("ar-soc").value||null,descripcion:document.getElementById("ar-notas").value.trim()})});
+    const d=await res.json().catch(()=>({}));
+    if(res.status===404)throw new Error("La función reunion-meet todavía no está desplegada en Supabase");
+    if(!res.ok||!d.ok)throw new Error(d.error||("Error "+res.status));
+    closeModal("modal-agendar-reunion");
+    toast(`Reunión agendada · invitaciones enviadas a ${invitados.length}`+(d.acceso_abierto===false?" (acceso según la configuración de Meet)":""),"ok");
+    if(d.meet_url&&navigator.clipboard)navigator.clipboard.writeText(d.meet_url).catch(()=>{});
+    await loadReuniones();
+  }catch(e){toast("No se pudo agendar: "+e.message,"err");b.disabled=false;b.textContent="📅 Crear y enviar invitaciones";}
+}
+function arCopiarLink(id){
+  const r=(reuniones||[]).find(x=>x.id===id);if(!r||!r.meet_url)return;
+  navigator.clipboard.writeText(r.meet_url).then(()=>toast("Link copiado","ok")).catch(()=>toast(r.meet_url,"inf"));
+}
+async function arCancelar(id){
+  const r=(reuniones||[]).find(x=>x.id===id);if(!r)return;
+  if(!confirm(`¿Cancelar «${r.titulo}»? Google avisa a todos los invitados.`))return;
+  try{
+    const res=await fetch(`${SB}/functions/v1/reunion-meet`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},body:JSON.stringify({accion:"cancelar",reunion_id:id})});
+    const d=await res.json().catch(()=>({}));
+    if(!res.ok||!d.ok)throw new Error(d.error||("Error "+res.status));
+    toast("Reunión cancelada y avisada a los invitados","ok");
+    await loadReuniones();
+  }catch(e){toast("No se pudo cancelar: "+e.message,"err");}
 }
 
 let mrArchivos=[],mraArchivos=[];
