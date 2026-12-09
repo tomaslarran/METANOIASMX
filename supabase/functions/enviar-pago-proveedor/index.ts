@@ -43,13 +43,54 @@ serve(async (req) => {
 
   try {
     const { email, proveedor, numero, neto, fecha, sociedad, retencion, pdf_base64, certificado_base64, comprobante_pago, echeq,
-      medios, adjuntos_extra, adjuntos_storage, comprobante_storage_path, saldo_pendiente, directo } = await req.json();
+      medios, adjuntos_extra, adjuntos_storage, comprobante_storage_path, saldo_pendiente, directo, certificado_sicore, certificado_sicore_adjunto } = await req.json();
     // Pago directo (sin orden de pago): «numero» es la referencia de la factura, no el de una orden
     const lblOP = directo ? "Pago de" : "Orden de pago";
     if (!email && !comprobante_pago) return new Response(JSON.stringify({ error: "email o comprobante requerido" }), { status: 400, headers: cors });
     const admin = () => createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
     const resp: Record<string, unknown> = { ok: true, enviado: false, comprobante_path: null };
+
+    // Certificado de retención emitido por SICORE (ARCA): mail propio, solo con el certificado
+    if (certificado_sicore && email && certificado_base64) {
+      const cs = certificado_sicore;
+      const mFmt = (v: unknown) => Number(v || 0).toLocaleString("es-AR", { minimumFractionDigits: 2 });
+      const fFmt = (x: unknown) => String(x || "").slice(0, 10).split("-").reverse().join("/");
+      const transporter = nodemailer.createTransport({ host: Deno.env.get("SMTP_HOST"), port: 465, secure: true, auth: { user: Deno.env.get("SMTP_USER"), pass: Deno.env.get("SMTP_PASS") } });
+      const html = `
+        <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto">
+          <div style="background:#4a2eb4;padding:24px;text-align:center">
+            <h1 style="color:#fff;margin:0;font-size:22px">Metanoia SMX</h1>
+            <p style="color:#d4c6ff;margin:4px 0 0;font-size:13px">${esc(sociedad)}</p>
+          </div>
+          <div style="padding:28px 24px;background:#fafafa">
+            <p style="font-size:15px;color:#333">Estimado/a <strong>${esc(proveedor)}</strong>,</p>
+            <p style="color:#555">Te enviamos adjunto el <strong>certificado de retención del Impuesto a las Ganancias</strong> emitido por SICORE (ARCA), correspondiente a la retención que te practicamos en el pago de la orden ${esc(cs.orden || numero)}.</p>
+            <div style="background:white;border-left:4px solid #4a2eb4;padding:16px 20px;margin:20px 0;border-radius:4px;color:#555;font-size:14px;line-height:1.7">
+              <strong style="font-size:16px;color:#1a0a5e">Certificado N° ${esc(cs.numero)}</strong><br>
+              Fecha: ${esc(fFmt(cs.fecha))}<br>
+              ${cs.regimen ? `Régimen: ${esc(cs.regimen)}<br>` : ""}
+              Monto del comprobante: $${mFmt(cs.monto_comprobante)}<br>
+              <strong>Retención practicada: $${mFmt(cs.monto_retencion ?? retencion)}</strong>
+            </div>
+            <p style="color:#555">Podés computar esta retención en tu declaración jurada. Ante cualquier consulta, respondé este mismo correo.</p>
+            <p style="color:#555;margin-top:24px">Equipo Metanoia SMX</p>
+          </div>
+          <div style="background:#1a0a5e;padding:16px;text-align:center">
+            <p style="color:#9a8ccc;font-size:12px;margin:0">Metanoia SMX · Salta, Argentina</p>
+          </div>
+        </div>`;
+      const copia = (Deno.env.get("OP_COPIA_EMAIL") || "tlarran@metanoiasmx.com").trim();
+      await transporter.sendMail({
+        from: `"Metanoia SMX" <${Deno.env.get("SMTP_USER")}>`,
+        to: email,
+        cc: copia && copia.toLowerCase() !== String(email).trim().toLowerCase() ? copia : undefined,
+        subject: `🧾 Certificado de retención de Ganancias N° ${cs.numero} — Metanoia SMX`,
+        html,
+        attachments: [{ filename: `Certificado_retencion_${seguro(cs.numero || numero || "")}.pdf`, content: limpiar(certificado_base64), encoding: "base64", contentType: "application/pdf" }],
+      });
+      return new Response(JSON.stringify({ ok: true, enviado: true, certificado_sicore: true }), { headers: { ...cors, "Content-Type": "application/json" } });
+    }
 
     // 1) Guardar el comprobante de pago (service role: no depende de las políticas de Storage del navegador)
     if (comprobante_pago?.base64) {
@@ -102,6 +143,7 @@ serve(async (req) => {
         (extras.length + hayStorage) ? (multi && nEcheqs ? "Detalle de cada Echeq (comprobantes del banco)" : "Comprobantes adicionales") : "",
         pdf_base64 ? "Orden de pago con el detalle de la liquidación" : "",
         certificado_base64 ? "Certificado de retención del Impuesto a las Ganancias" : "",
+        certificado_sicore_adjunto ? "Certificado de retención del Impuesto a las Ganancias (SICORE)" : "",
       ].filter(Boolean).map((t) => `<li>${t}</li>`).join("");
       const tablaMedios = multi ? `
             <table style="width:100%;border-collapse:collapse;font-size:13px;margin:16px 0;background:white">

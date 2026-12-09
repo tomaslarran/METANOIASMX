@@ -28945,7 +28945,7 @@ async function renderPaquete(){
       <div style="border:1px solid var(--bd);border-radius:10px;padding:10px 12px"><div style="font-size:12px;font-weight:600;margin-bottom:6px">🧾 Libro IVA Ventas</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" onclick="descargarLibroIva('ventas','excel')" title="Comprobantes y alícuotas, con el mismo formato de columnas">📊 Excel</button><button class="btn" onclick="descargarLibroIva('ventas','txt')" title="Cabecera y alícuotas para importar en ARCA (Libro IVA Digital)">📑 TXT ARCA</button></div></div>
       <div style="border:1px solid var(--bd);border-radius:10px;padding:10px 12px"><div style="font-size:12px;font-weight:600;margin-bottom:6px">✂️ Retenciones de Ganancias (SICORE)</div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" onclick="descargarSicoreExcel()" title="Detalle de las retenciones del período (mes o quincena elegido)">📊 Excel</button><button class="btn" onclick="descargarSicoreTxt()" title="Formato de importación de SICORE (mes o quincena elegido)">📑 TXT SICORE</button></div></div></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" onclick="descargarSicoreExcel()" title="Detalle de las retenciones del período (mes o quincena elegido)">📊 Excel</button><button class="btn" onclick="descargarSicoreTxt()" title="Formato de importación de SICORE (mes o quincena elegido)">📑 TXT SICORE</button><button class="btn" onclick="abrirCertificadosSicore()" title="Subir los certificados que emite SICORE: se leen solos, se asocian a su orden de pago y se mandan a cada proveedor">📥 Certificados SICORE</button></div></div></div>
     <div id="paq-body"><div style="color:var(--tx3);font-size:12px">Calculando...</div></div>`;
   let d;try{d=await _paqCargar();}catch(e){document.getElementById("paq-body").innerHTML=`<div style="color:var(--re);font-size:12px">No se pudo armar el paquete: ${esc(String(e.message||e).slice(0,160))}</div>`;return;}
   const k=d.kpi;
@@ -29151,6 +29151,165 @@ function buildSicoreTxt({soc,mes,quinc,ops}){
   if(sel.length&&!avisos.length)avisos.push("Código de condición informado: 01 (inscripto) para todas las retenciones; si algún proveedor es no inscripto, corregirlo en SICORE.");
   else if(sel.length)avisos.push("Código de condición informado: 01 (inscripto) para todas las retenciones.");
   return{texto:lineas.length?lineas.join("\r\n")+"\r\n":"",cant:lineas.length,total:_paqR2(sel.reduce((x,o)=>x+_paqN(o.monto_retencion),0)),avisos,rango};
+}
+// ── Certificados de retención emitidos por SICORE (ARCA): lectura sin IA, asociación a la orden de pago y envío ──
+let _certSic={filas:[],sqlFalta:false};
+function _certSicNum(v){const m=String(v||"").replace(/\s/g,"").match(/[\d.]+,\d{2}/);return m?parseFloat(m[0].replace(/\./g,"").replace(",",".")):null;}
+function _certSicParsear(txt){
+  const t=txt.replace(/\u00a0/g," ");
+  const g=(re)=>{const m=t.match(re);return m?m[1].trim():"";};
+  const partes=t.split(/B\.\s*-\s*Datos del Sujeto Retenido/i);
+  const cuitDe=(x)=>{const m=String(x||"").match(/\d{2}-?\d{8}-?\d/);return m?m[0].replace(/\D/g,""):"";};
+  const fecha=g(/Fecha\s*:?\s*(\d{2}\/\d{2}\/\d{4})/i);
+  return {
+    numero:g(/Certificado\s*N\S*\s*:?\s*([\d][\d-]{6,})/i),
+    fecha:fecha?fecha.split("/").reverse().join("-"):"",
+    cuit_agente:cuitDe(partes[0]),
+    cuit_retenido:cuitDe(partes[1]||""),
+    impuesto:g(/Impuesto\s*:?\s*([^\n]+)/i),
+    regimen:g(/R[eé]gimen\s*:?\s*([^\n]+)/i),
+    comprobante:g(/Comprobante que origina la Retenci[oó]n\s*:?\s*([^\n]+)/i),
+    nro_op:g(/Orden de Pago\s*Nro\.?\s*:?\s*(\d+)/i),
+    monto_comprobante:_certSicNum(g(/Monto del Comprobante[^$\n]*\$\s*([\d.,]+)/i)),
+    monto_retencion:_certSicNum(g(/Monto de la Retenci[oó]n[^$\n]*\$\s*([\d.,]+)/i)),
+    imposibilidad:g(/Imposibilidad de Retenci[oó]n\s*:?\s*(SI|SÍ|NO)/i).toUpperCase(),
+    es_sicore:/SI\.?CO\.?RE/i.test(t)
+  };
+}
+async function _certSicLeerPdf(file){
+  await _extCargarPdfJs();
+  const doc=await pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise;
+  let txt="";
+  for(let p=1;p<=Math.min(doc.numPages,2);p++){
+    const items=(await (await doc.getPage(p)).getTextContent()).items.filter(i=>i.str.trim());
+    items.sort((a,b)=>Math.abs(b.transform[5]-a.transform[5])>3?b.transform[5]-a.transform[5]:a.transform[4]-b.transform[4]);
+    let y=null;items.forEach(i=>{const yy=i.transform[5];if(y===null||Math.abs(yy-y)>3){txt+="\n";y=yy;}else txt+=" ";txt+=i.str.trim();});
+    txt+="\n";
+  }
+  return _certSicParsear(txt);
+}
+function abrirCertificadosSicore(){
+  document.getElementById("modal-cert-sicore")?.remove();
+  _certSic={filas:[],sqlFalta:false};
+  document.body.insertAdjacentHTML("beforeend",`<div class="ov open" id="modal-cert-sicore" onclick="if(event.target===this)this.remove()"><div class="modal" style="max-width:980px">
+    <div class="mt"><span>📥 Certificados de retención (SICORE)</span><button class="mt-close" onclick="document.getElementById('modal-cert-sicore').remove()">✕</button></div>
+    <div style="font-size:12px;color:var(--tx3);margin-bottom:10px">Subí los PDF que genera SICORE (uno por proveedor, se pueden elegir varios). El panel los lee sin IA, los asocia a su orden de pago por el número de orden y el CUIT, guarda el número de certificado y el PDF, y opcionalmente se los manda a cada proveedor (con copia interna). Desde ese momento ✉️ Reenviar manda el certificado de SICORE en vez de la constancia del panel.</div>
+    <input type="file" accept="application/pdf,.pdf" multiple onchange="certSicSeleccionar(this)">
+    <div id="cs-body" style="margin-top:12px"></div>
+  </div></div>`);
+}
+async function certSicSeleccionar(input){
+  const files=[...(input.files||[])];if(!files.length)return;
+  const body=document.getElementById("cs-body");body.innerHTML='<div style="font-size:12px;color:var(--tx3)">Leyendo certificados…</div>';
+  let ops=[],provs=[],fis={};
+  try{
+    ops=await sb("ordenes_pago?select=*&monto_retencion=gt.0&order=fecha_pago.desc&limit=2000")||[];
+    provs=await sb("proveedores?select=id,nombre,cuit,email&limit=3000")||[];
+    for(const s of ["SUDES","POINTERS"]){try{const f=await getFiscalSociedad(s);if(f)fis[String(f.cuit||"").replace(/\D/g,"")]=s;}catch(_){}}
+  }catch(e){body.innerHTML=`<div style="color:var(--re);font-size:12px">No se pudieron leer las órdenes de pago: ${esc(e.message)}</div>`;return;}
+  const dig=v=>String(v||"").replace(/\D/g,"");
+  const sinCeros=v=>dig(v).replace(/^0+/,"");
+  const filas=[];
+  for(const file of files){
+    const f={file,nombre:file.name,avisos:[],errores:[]};
+    try{Object.assign(f,await _certSicLeerPdf(file));}catch(e){f.errores.push("No se pudo leer el PDF: "+e.message);filas.push(f);continue;}
+    if(!f.es_sicore||!f.numero)f.errores.push("No parece un certificado de SICORE (no encontré el N° de certificado)");
+    f.sociedad=fis[f.cuit_agente]||"";
+    if(f.cuit_agente&&!f.sociedad)f.errores.push(`El agente de retención (CUIT ${f.cuit_agente}) no es SUDES ni POINTERS`);
+    if(f.imposibilidad==="SI"||f.imposibilidad==="SÍ")f.avisos.push("El certificado dice «imposibilidad de retención: SÍ»");
+    // 1) por número de orden + CUIT; 2) por CUIT + importe retenido (±$1) en el mismo mes
+    let op=f.nro_op?ops.find(o=>sinCeros(o.numero)===sinCeros(f.nro_op)&&dig(o.cuit)===f.cuit_retenido):null;
+    if(op)f.match="orden";
+    if(!op&&f.cuit_retenido&&f.monto_retencion!=null){
+      const cand=ops.filter(o=>dig(o.cuit)===f.cuit_retenido&&(!f.sociedad||o.sociedad===f.sociedad)&&Math.abs((parseFloat(o.monto_retencion)||0)-f.monto_retencion)<=1&&(!o.nro_comprobante_retencion||o.nro_comprobante_retencion===f.numero));
+      const mes=String(f.fecha||"").slice(0,7);
+      const delMes=cand.filter(o=>String(o.fecha_pago||"").slice(0,7)===mes);
+      const lista=delMes.length?delMes:cand;
+      if(lista.length===1){op=lista[0];f.match="importe";f.avisos.push("Asociado por CUIT e importe (el número de orden no coincide con ninguna del panel)");}
+      else if(lista.length>1)f.errores.push(`Hay ${lista.length} órdenes del mismo proveedor con esa retención: no puedo elegir solo`);
+    }
+    if(!op&&!f.errores.length)f.errores.push("No encontré la orden de pago de este certificado");
+    if(op){
+      f.op=op;
+      if(f.sociedad&&op.sociedad!==f.sociedad)f.errores.push(`La orden es de ${op.sociedad} y el certificado de ${f.sociedad}`);
+      if(f.monto_retencion!=null&&Math.abs((parseFloat(op.monto_retencion)||0)-f.monto_retencion)>1)f.avisos.push(`Retención distinta: certificado $${_csN(f.monto_retencion)} · orden $${_csN(op.monto_retencion)}`);
+      if(op.nro_comprobante_retencion&&op.nro_comprobante_retencion!==f.numero)f.avisos.push(`La orden ya tenía el N° «${op.nro_comprobante_retencion}» (se reemplaza)`);
+      if(op.nro_comprobante_retencion===f.numero&&op.certificado_retencion_path)f.yaCargado=true;
+      const prov=provs.find(p=>dig(p.cuit)===f.cuit_retenido);
+      f.proveedor=op.proveedor||prov?.nombre||"";f.email=prov?.email||"";f.provId=prov?.id||null;
+    }
+    const otro=filas.find(x=>x.numero&&x.numero===f.numero&&x.cuit_agente===f.cuit_agente);
+    if(otro)f.errores.push("Certificado repetido en esta carga");
+    filas.push(f);
+  }
+  _certSic.filas=filas;
+  _certSicRender();
+}
+function _csN(v){return Number(v||0).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2});}
+function _certSicRender(){
+  const body=document.getElementById("cs-body");if(!body)return;
+  const F=_certSic.filas;
+  const ok=F.filter(f=>!f.errores.length);
+  body.innerHTML=`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
+    <tr style="color:var(--tx3);font-size:11px;text-align:left"><th style="padding:4px"></th><th style="padding:4px">Certificado</th><th style="padding:4px">Proveedor</th><th style="padding:4px">Orden de pago</th><th style="padding:4px;text-align:right">Retención</th><th style="padding:4px">Enviar a</th></tr>
+    ${F.map((f,i)=>`<tr style="border-top:1px solid var(--b);vertical-align:top">
+      <td style="padding:6px 4px">${f.errores.length?"❌":`<input type="checkbox" id="cs-ok-${i}" ${f.yaCargado?"":"checked"}>`}</td>
+      <td style="padding:6px 4px;white-space:nowrap"><strong>${esc(f.numero||"—")}</strong><div style="color:var(--tx3)">${f.fecha?fmt(f.fecha):""} · ${esc(f.sociedad||"?")}</div></td>
+      <td style="padding:6px 4px">${esc(f.proveedor||"")}<div style="color:var(--tx3)">CUIT ${esc(f.cuit_retenido||"—")}</div><div style="color:var(--tx3);font-size:11px">${esc(f.regimen||"")}</div></td>
+      <td style="padding:6px 4px;white-space:nowrap">${f.op?`${esc(f.op.numero)}<div style="color:var(--tx3)">${f.op.fecha_pago?fmt(f.op.fecha_pago):""} · ${f.match==="orden"?"por N° de orden":"por importe"}</div>`:"—"}</td>
+      <td style="padding:6px 4px;text-align:right;white-space:nowrap">$${_csN(f.monto_retencion)}</td>
+      <td style="padding:6px 4px">${f.errores.length?"":`<input class="fi" id="cs-mail-${i}" value="${esc(f.email||"")}" placeholder="sin email: no se envía" style="width:200px;font-size:12px">`}</td></tr>
+      ${(f.errores.length||f.avisos.length||f.yaCargado)?`<tr><td></td><td colspan="5" style="padding:0 4px 6px;font-size:11px">${f.errores.map(e=>`<div style="color:var(--re)">${esc(e)}</div>`).join("")}${f.avisos.map(e=>`<div style="color:#D97706">⚠️ ${esc(e)}</div>`).join("")}${f.yaCargado?`<div style="color:var(--tx3)">Ya estaba cargado en la orden (destildado; tildalo si querés volver a mandarlo)</div>`:""}</td></tr>`:""}`).join("")}
+  </table></div>
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px">
+    <label style="font-size:12px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="cs-enviar" checked> Mandar cada certificado a su proveedor por mail (con copia interna)</label>
+    <div style="flex:1"></div>
+    <button class="btn pri" id="cs-btn" ${ok.length?"":"disabled"} onclick="certSicAplicar()">Guardar${ok.length?` (${ok.length})`:""}</button>
+  </div><div id="cs-res" style="margin-top:10px;font-size:12px"></div>`;
+}
+async function certSicAplicar(){
+  const btn=document.getElementById("cs-btn");btn.disabled=true;btn.textContent="Guardando…";
+  const enviar=document.getElementById("cs-enviar")?.checked;
+  const res=[];
+  for(let i=0;i<_certSic.filas.length;i++){
+    const f=_certSic.filas[i];
+    if(f.errores.length||!document.getElementById("cs-ok-"+i)?.checked)continue;
+    const r={f,ok:false};res.push(r);
+    try{
+      const path=`certificados-retencion/${f.sociedad}/${f.numero.replace(/[^\dA-Za-z-]/g,"_")}.pdf`;
+      const up=await _subirStorage("extractos-bancarios",path,f.file,"application/pdf");
+      let guardoPdf=up.ok;
+      if(!up.ok)r.aviso="el PDF no se pudo guardar ("+up.error+")";
+      const patch={nro_comprobante_retencion:f.numero};
+      if(guardoPdf)patch.certificado_retencion_path=path;
+      try{await sb(`ordenes_pago?id=eq.${f.op.id}`,{method:"PATCH",body:JSON.stringify(patch)});}
+      catch(e){
+        if(/certificado_retencion_path|PGRST204|column/i.test(e.message||"")){_certSic.sqlFalta=true;await sb(`ordenes_pago?id=eq.${f.op.id}`,{method:"PATCH",body:JSON.stringify({nro_comprobante_retencion:f.numero})});}
+        else throw e;
+      }
+      f.op.nro_comprobante_retencion=f.numero;if(patch.certificado_retencion_path&&!_certSic.sqlFalta)f.op.certificado_retencion_path=path;
+      r.ok=true;
+      const email=(document.getElementById("cs-mail-"+i)?.value||"").trim();
+      if(enviar&&email){
+        if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){r.mail="email inválido, no se envió";continue;}
+        if(f.provId&&email!==f.email){sb(`proveedores?id=eq.${f.provId}`,{method:"PATCH",body:JSON.stringify({email})}).catch(()=>{});}
+        const rr=await fetch(`${SB}/functions/v1/enviar-pago-proveedor`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},
+          body:JSON.stringify({email,proveedor:f.proveedor,numero:f.op.numero,sociedad:f.sociedad,retencion:f.monto_retencion,
+            certificado_base64:await _blobToBase64(f.file),
+            certificado_sicore:{numero:f.numero,fecha:f.fecha,regimen:f.regimen,monto_comprobante:f.monto_comprobante,monto_retencion:f.monto_retencion,orden:f.op.numero}})});
+        const d=await rr.json().catch(()=>({}));
+        if(!rr.ok||d.error)r.mail="no se pudo enviar: "+(d.error||rr.status);
+        else if(!d.certificado_sicore)r.mail="⚠️ la función enviar-pago-proveedor desplegada es vieja: el mail salió con el texto de pago. Redeployala.";
+        else r.mail="enviado a "+email;
+        if(!d.error&&rr.ok){try{await sb(`ordenes_pago?id=eq.${f.op.id}`,{method:"PATCH",body:JSON.stringify({certificado_enviado_en:new Date().toISOString()})});}catch(_){}}
+      }else if(enviar)r.mail="sin email: no se envió";
+    }catch(e){r.error=e.message;}
+  }
+  const el=document.getElementById("cs-res");
+  el.innerHTML=res.map(r=>`<div>${r.ok?"✅":"❌"} ${esc(r.f.numero)} · ${esc(r.f.proveedor||"")} → ${esc(r.f.op?.numero||"")}${r.error?` — ${esc(r.error)}`:""}${r.aviso?` — <span style="color:#D97706">${esc(r.aviso)}</span>`:""}${r.mail?` · ${esc(r.mail)}`:""}</div>`).join("")
+    +(_certSic.sqlFalta?`<div style="color:#D97706;margin-top:6px">Se guardó el número, pero falta correr <code>sql_certificados_retencion.sql</code> para guardar el PDF en la orden.</div>`:"");
+  btn.textContent="Listo";
+  toast(`${res.filter(r=>r.ok).length} certificado(s) guardados`,"ok");
 }
 async function descargarSicoreTxt(){
   try{
@@ -31881,7 +32040,8 @@ async function enviarComprobantePagoProveedor(c,op,extra={}){
     }
     const sinPrefijo=s=>s&&s.startsWith("data:")?s.slice(s.indexOf(",")+1):s;
     const pdfOP=extra.sinOP?null:sinPrefijo(await generarPDFOrdenPago(op,true));
-    const cert=parseFloat(op.monto_retencion)>0?sinPrefijo(await generarPDFCertificadoRetencion(op,c,true)):null;
+    const certSicore=op.certificado_retencion_path?{bucket:"extractos-bancarios",path:op.certificado_retencion_path,nombre:`Certificado_retencion_SICORE_${op.nro_comprobante_retencion||op.numero}.pdf`}:null;
+    const cert=!certSicore&&parseFloat(op.monto_retencion)>0?sinPrefijo(await generarPDFCertificadoRetencion(op,c,true)):null;
     const ech=!lineas&&_pagoMedioTipo(op.medio_pago)==="echeq"?await _echeqDeOrden(op):null;
     const ech1=lineas&&lineas.length===1&&lineas[0].tipo==="echeq"?lineas[0].echeq:null;
     const e=ech||ech1;
@@ -31890,7 +32050,7 @@ async function enviarComprobantePagoProveedor(c,op,extra={}){
       headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},
       body:JSON.stringify({email,proveedor:c.proveedor,numero:op.numero,neto:op.neto_a_pagar,fecha:op.fecha_pago,sociedad:op.sociedad,retencion:parseFloat(op.monto_retencion)||0,pdf_base64:pdfOP,certificado_base64:cert,comprobante_pago:comp||null,
         echeq:e?{numero:e.numero,id_cheque:e.id_cheque,tipo_cheque:e.tipo_cheque,fecha_emision:e.fecha_emision,fecha_pago:e.fecha_pago,beneficiario:e.beneficiario}:null,
-        directo:!!extra.sinOP,medios:lineas,adjuntos_extra:files.length?files:null,adjuntos_storage:extra.storage&&extra.storage.length?extra.storage:null,
+        directo:!!extra.sinOP,medios:lineas,adjuntos_extra:files.length?files:null,adjuntos_storage:[...(extra.storage||[]),...(certSicore?[certSicore]:[])].length?[...(extra.storage||[]),...(certSicore?[certSicore]:[])]:null,certificado_sicore_adjunto:!!certSicore,
         comprobante_storage_path:(!comp&&extra.comprobanteStoragePath)||null,saldo_pendiente:extra.saldo>0?extra.saldo:0})
     });
     const json=await res.json();
