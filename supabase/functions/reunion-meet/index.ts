@@ -100,6 +100,27 @@ serve(async (req) => {
       return new Response(JSON.stringify({ ok: true, organizador: cal.id }), { headers: J });
     }
 
+    if (accion === "respuestas") {
+      // Respuestas de los invitados a la invitación (aceptó / rechazó / tal vez / sin respuesta)
+      const ids = ((body.reunion_ids || []) as unknown[]).map(String).filter(Boolean).slice(0, 30);
+      if (!ids.length) return new Response(JSON.stringify({ ok: true, respuestas: {} }), { headers: J });
+      const { data: rs } = await supabase.from("reuniones").select("id,google_event_id").in("id", ids);
+      const token = await googleToken();
+      const respuestas: Record<string, unknown> = {};
+      await Promise.all((rs || []).filter((r) => r.google_event_id).map(async (r) => {
+        try {
+          const ev = await gfetch(token, `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(r.google_event_id)}`);
+          // deno-lint-ignore no-explicit-any
+          respuestas[r.id] = ((ev.attendees || []) as any[])
+            .filter((a) => !a.organizer && !a.self && !a.resource)
+            .map((a) => ({ email: a.email, nombre: a.displayName || "", estado: a.responseStatus || "needsAction", comentario: a.comment || "" }));
+        } catch (e) {
+          respuestas[r.id] = { error: (e as Error).message };
+        }
+      }));
+      return new Response(JSON.stringify({ ok: true, respuestas }), { headers: J });
+    }
+
     if (accion === "abrir_acceso") {
       const { data: r } = await supabase.from("reuniones").select("id,meet_url").eq("id", body.reunion_id).maybeSingle();
       if (!r?.meet_url) throw new Error("La reunión no tiene link de Meet");

@@ -22016,7 +22016,8 @@ function renderReuniones(){
             <button class="btn sec" style="font-size:11px" onclick="event.stopPropagation();arCopiarLink('${r.id}')">📋 Copiar link</button>
             <button class="btn sec" style="font-size:11px" onclick="event.stopPropagation();arAbrirAcceso('${r.id}')">🔓 Abrir acceso</button>
             <button class="btn sec" style="font-size:11px;color:var(--re)" onclick="event.stopPropagation();arCancelar('${r.id}')">Cancelar reunión</button>
-          </div>`:""}
+          </div>
+          <div id="ar-resp-${r.id}" style="margin-top:8px;font-size:12px;color:var(--tx3)">${r.google_event_id?_arRespHTML(r.id):""}</div>`:""}
           ${r.resumen?`<div style="font-size:12px;color:var(--tx2);margin-top:6px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${r.resumen}</div>`:""}
           ${r.estado==="procesando"?`<div style="margin-top:8px"><button class="btn" style="font-size:11px" onclick="event.stopPropagation();mrActualizar('${r.id}')">🔄 Actualizar estado</button></div>`:""}
         </div>
@@ -22027,6 +22028,36 @@ function renderReuniones(){
       </div>
     </div>`;
   }).join("");
+  arCargarRespuestas(list.filter(r=>r.estado==="agendada"&&r.google_event_id).map(r=>r.id));
+}
+// ── Respuestas de los invitados a las reuniones agendadas (desde Google Calendar) ──
+const _arResp={}; // id → {t, datos|error}
+function _arRespHTML(id){
+  const c=_arResp[id];
+  const btn=`<button class="btn sec" style="font-size:10px;padding:1px 7px;margin-left:6px" title="Volver a consultar a Google" onclick="event.stopPropagation();arCargarRespuestas(['${id}'],true)">🔄</button>`;
+  if(!c) return `👥 Consultando respuestas…`;
+  if(c.error) return `👥 No se pudieron leer las respuestas: ${esc(c.error)}${btn}`;
+  const lista=c.datos||[];
+  if(!lista.length) return `👥 Sin invitados${btn}`;
+  const est={accepted:["✓","var(--gr)","aceptó","aceptaron"],declined:["✗","var(--re)","rechazó","rechazaron"],tentative:["?","var(--am)","tal vez","tal vez"],needsAction:["⏳","var(--tx3)","sin respuesta","sin respuesta"]};
+  const cnt={};lista.forEach(a=>{const k=est[a.estado]?a.estado:"needsAction";cnt[k]=(cnt[k]||0)+1;});
+  const resumen=["accepted","tentative","declined","needsAction"].filter(k=>cnt[k]).map(k=>`<span style="color:${est[k][1]};font-weight:600">${cnt[k]} ${cnt[k]===1?est[k][2]:est[k][3]}</span>`).join(" · ");
+  const chips=lista.map(a=>{const e=est[a.estado]||est.needsAction;const nom=a.nombre||a.email;
+    return `<span title="${esc(a.email)} · ${e[2]}${a.comentario?" · «"+esc(a.comentario)+"»":""}" style="display:inline-block;border:1px solid ${e[1]};color:${e[1]};border-radius:10px;padding:1px 8px;margin:3px 4px 0 0;font-size:11px">${e[0]} ${esc(nom)}</span>`;}).join("");
+  return `<div>👥 ${resumen}${btn}</div><div>${chips}</div>`;
+}
+async function arCargarRespuestas(ids,forzar){
+  const ahora=Date.now();
+  const pedir=(ids||[]).filter(id=>forzar||!_arResp[id]||ahora-_arResp[id].t>120000);
+  if(!pedir.length) return;
+  if(forzar) pedir.forEach(id=>{delete _arResp[id];const el=document.getElementById("ar-resp-"+id);if(el)el.innerHTML=_arRespHTML(id);});
+  try{
+    const res=await fetch(`${SB}/functions/v1/reunion-meet`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},body:JSON.stringify({accion:"respuestas",reunion_ids:pedir.slice(0,30)})});
+    const d=await res.json().catch(()=>({}));
+    if(!res.ok||d.error) throw new Error(d.error||("Error "+res.status));
+    pedir.forEach(id=>{const v=(d.respuestas||{})[id];_arResp[id]=v&&v.error?{t:ahora,error:v.error}:{t:ahora,datos:Array.isArray(v)?v:[]};});
+  }catch(e){ pedir.forEach(id=>{_arResp[id]={t:ahora,error:e.message};}); }
+  pedir.forEach(id=>{const el=document.getElementById("ar-resp-"+id);if(el)el.innerHTML=_arRespHTML(id);});
 }
 
 /* ── Agendar reunión con Google Meet (función reunion-meet) ── */
