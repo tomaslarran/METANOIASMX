@@ -22219,10 +22219,23 @@ async function arAbrirAcceso(id){
 }
 function _arAsisHTML(lista,en){
   const hm=t=>t?new Date(t).toLocaleTimeString("es-AR",{timeZone:"America/Argentina/Salta",hour:"2-digit",minute:"2-digit"}):"—";
-  const filas=(lista||[]).slice().sort((a,b)=>String(a.nombre||"").localeCompare(String(b.nombre||""))).map(p=>`<tr><td style="padding:3px 8px 3px 0">${esc(p.nombre||"(sin nombre)")}${p.tipo==="anonimo"?` <span style="color:var(--tx3);font-size:11px">(sin cuenta de Google)</span>`:p.tipo==="telefono"?` <span style="color:var(--tx3);font-size:11px">(por teléfono)</span>`:""}</td><td style="padding:3px 8px">${hm(p.inicio)}</td><td style="padding:3px 8px">${p.conectado?"sigue conectado":hm(p.fin)}</td><td style="padding:3px 0;text-align:right">${Math.round(Number(p.minutos)||0)} min</td></tr>`).join("");
+  const filas=(lista||[]).slice().sort((a,b)=>String(a.nombre||"").localeCompare(String(b.nombre||""))).map(p=>{
+    const min=Math.round(Number(p.minutos)||0);
+    const lapso=(p.inicio&&p.fin)?Math.round((new Date(p.fin)-new Date(p.inicio))/60000):null;
+    const ses=Number(p.sesiones)||0;
+    let nota="";
+    if(ses>1||(lapso!=null&&lapso-min>=2)){
+      const tr=Array.isArray(p.tramos)&&p.tramos.length>1?" ("+p.tramos.slice().sort((x,y)=>String(x.ini).localeCompare(String(y.ini))).map(t=>hm(t.ini)+"–"+(t.fin?hm(t.fin):"ahora")).join(", ")+")":"";
+      nota=`<div style="font-size:11px;color:#D97706">Entró y salió${ses>1?" "+ses+" veces":""}${tr}: estuvo ${min} de los ${lapso!=null?lapso:"?"} min entre la primera entrada y la última salida.</div>`;
+    }
+    const tipo=p.tipo==="anonimo"?` <span style="color:var(--tx3);font-size:11px">(sin cuenta de Google)</span>`:p.tipo==="telefono"?` <span style="color:var(--tx3);font-size:11px">(por teléfono)</span>`:"";
+    return `<tr style="vertical-align:top"><td style="padding:3px 8px 3px 0">${esc(p.nombre||"(sin nombre)")}${tipo}${nota}</td><td style="padding:3px 8px;white-space:nowrap">${hm(p.inicio)}</td><td style="padding:3px 8px;white-space:nowrap">${p.conectado?"sigue conectado":hm(p.fin)}</td><td style="padding:3px 0;text-align:right;white-space:nowrap;font-weight:600">${min} min</td></tr>`;
+  }).join("");
+  const n=(lista||[]).length;
   return `<div style="margin-top:8px;font-size:12px;background:var(--bg2,rgba(127,127,127,.06));border:1px solid var(--bd,rgba(127,127,127,.2));border-radius:8px;padding:8px 10px">
-    <div style="font-weight:600;margin-bottom:4px">👥 Entraron ${(lista||[]).length} persona${(lista||[]).length===1?"":"s"}${en?` <span style="font-weight:400;color:var(--tx3)">· consultado ${new Date(en).toLocaleString("es-AR",{timeZone:"America/Argentina/Salta",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}</span>`:""}</div>
-    <div style="overflow-x:auto"><table style="border-collapse:collapse;min-width:320px"><tr style="color:var(--tx3);font-size:11px"><td style="padding:2px 8px 2px 0">Nombre en Meet</td><td style="padding:2px 8px">Entró</td><td style="padding:2px 8px">Salió</td><td style="padding:2px 0;text-align:right">Conectado</td></tr>${filas}</table></div></div>`;
+    <div style="font-weight:600;margin-bottom:4px">👥 Entraron ${n} persona${n===1?"":"s"}${en?` <span style="font-weight:400;color:var(--tx3)">· consultado ${new Date(en).toLocaleString("es-AR",{timeZone:"America/Argentina/Salta",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}</span>`:""}</div>
+    <div style="overflow-x:auto"><table style="border-collapse:collapse;min-width:360px"><tr style="color:var(--tx3);font-size:11px"><td style="padding:2px 8px 2px 0">Nombre en Meet</td><td style="padding:2px 8px">Primera entrada</td><td style="padding:2px 8px">Última salida</td><td style="padding:2px 0;text-align:right">Tiempo conectado</td></tr>${filas}</table></div>
+    <div style="font-size:11px;color:var(--tx3);margin-top:4px">«Tiempo conectado» suma solo los ratos en que la persona estuvo dentro de la sala: si se fue y volvió, no cuenta el tiempo afuera.</div></div>`;
 }
 async function arQuienEntro(id){
   const box=document.getElementById("ar-asis-"+id);if(!box)return;
@@ -22486,6 +22499,71 @@ async function mrActualizar(reunionId,silencioso=false){
   }
 }
 
+// ── Material de curso desde la desgrabación de una reunión ──
+async function mrArmarMaterial(id){
+  const r=reuniones.find(x=>x.id===id);if(!r)return;
+  let lista=(cursos&&cursos.length)?cursos:null;
+  if(!lista){try{lista=await sb("cursos?select=id,nombre,estado,fecha_inicio&order=fecha_inicio.desc.nullslast&limit=500")||[];}catch(e){lista=[];}}
+  lista=lista.filter(c=>c.estado!=="Cancelado");
+  if(!lista.length){toast("No hay cursos cargados para vincular el material","err");return;}
+  document.getElementById("modal-mr-material")?.remove();
+  const opts=lista.map(c=>`<option value="${c.id}" ${c.id===r.curso_id?"selected":""}>${esc(c.nombre||"(sin nombre)")}${c.fecha_inicio?" · "+fmt(c.fecha_inicio):""}</option>`).join("");
+  document.body.insertAdjacentHTML("beforeend",`<div class="ov open" id="modal-mr-material" onclick="if(event.target===this)this.remove()"><div class="modal" style="max-width:560px">
+    <div class="mt"><span>📚 Armar material para un curso</span><button class="mt-close" onclick="document.getElementById('modal-mr-material').remove()">✕</button></div>
+    <div style="font-size:12px;color:var(--tx3);margin-bottom:12px">Se abre el agente de cursos vinculado al curso elegido, con la desgrabación de «${esc(r.titulo)}» adjunta. El agente arma el material, lo revisás en la charla y el documento queda guardado en la pestaña Archivos del curso, listo para subir a la plataforma.</div>
+    <label class="fl">Curso</label>
+    <input id="mrm-buscar" class="fi" placeholder="Buscar curso…" oninput="const q=_normTxt(this.value);[...document.getElementById('mrm-curso').options].forEach(o=>o.hidden=q&&!_normTxt(o.text).includes(q))" style="margin-bottom:6px">
+    <select id="mrm-curso" class="fs" size="6" style="width:100%">${opts}</select>
+    <label class="fl" style="margin-top:12px">Qué armar</label>
+    <select id="mrm-tipo" class="fs" style="width:100%">
+      <option value="contenido_teorico">📚 Contenido teórico asincrónico (módulos + autoevaluación)</option>
+      <option value="presentacion">📊 Presentación (PPT)</option>
+      <option value="examen">📄 Evaluación teórica</option>
+      <option value="resumen">📝 Apunte / resumen de la clase</option>
+    </select>
+    <label class="fl" style="margin-top:12px">Indicaciones (opcional)</label>
+    <textarea id="mrm-notas" class="fi" rows="3" placeholder="Ej.: enfocarse en la técnica de cateterismo, dejar afuera las preguntas administrativas, nivel residentes de 2º año…"></textarea>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+      <button class="btn sec" onclick="document.getElementById('modal-mr-material').remove()">Cancelar</button>
+      <button class="btn" onclick="mrArmarMaterialIr('${r.id}')">Abrir agente de cursos</button>
+    </div></div></div>`);
+  const sel=document.getElementById("mrm-curso");if(sel&&sel.selectedIndex<0)sel.selectedIndex=0;
+}
+async function mrArmarMaterialIr(id){
+  const r=reuniones.find(x=>x.id===id);if(!r)return;
+  const sel=document.getElementById("mrm-curso");
+  const cursoId=sel?.value;if(!cursoId){toast("Elegí un curso","err");return;}
+  const cursoNombre=sel.options[sel.selectedIndex].text.split(" · ")[0];
+  const tipo=document.getElementById("mrm-tipo").value;
+  const notas=document.getElementById("mrm-notas").value.trim();
+  // Desgrabación como texto (con hablantes si los hay)
+  let texto=r.transcripcion_diarizada?.length
+    ?r.transcripcion_diarizada.map(u=>`${u.speaker||"Hablante"}: ${u.texto||""}`).join("\n")
+    :String(r.transcripcion||"");
+  const MAX=150000;let recortado=false;
+  if(texto.length>MAX){texto=texto.slice(0,MAX);recortado=true;}
+  const encab=`Desgrabación de la reunión «${r.titulo}»${r.fecha?" del "+fmt(r.fecha):""}${r.resumen?`\n\nResumen automático:\n${String(r.resumen).replace(/<[^>]+>/g,"")}`:""}\n\n--- DESGRABACIÓN ---\n`;
+  const bytes=new TextEncoder().encode(encab+texto);
+  let bin="";for(let i=0;i<bytes.length;i+=8192)bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
+  const nombreArch=`Desgrabacion - ${String(r.titulo||"reunion").replace(/[\\/:*?"<>|']/g,"").slice(0,60)}.txt`;
+  document.getElementById("modal-mr-material")?.remove();
+  closeModal("modal-reunion-detalle");
+  await abrirChatIAParaCurso(cursoId,cursoNombre);
+  cursoIAArchivos=cursoIAArchivos.filter(a=>a.nombre!==nombreArch);
+  cursoIAArchivos.push({nombre:nombreArch,tipo:"text/plain",base64:btoa(bin)});
+  const adjDiv=document.getElementById("curso-ia-adjuntos");
+  if(adjDiv)adjDiv.innerHTML+=`<span style="background:var(--pl);color:var(--pu);border:1px solid var(--pu);border-radius:12px;padding:3px 10px;font-size:11px;display:flex;align-items:center;gap:5px">🎙️ ${esc(nombreArch)}<button onclick="this.parentElement.remove();cursoIAArchivos=cursoIAArchivos.filter(x=>x.nombre!=='${esc(nombreArch)}')" style="background:none;border:none;color:var(--tx3);cursor:pointer;font-size:13px;line-height:1">×</button></span>`;
+  const PEDIDOS={
+    contenido_teorico:"Armá el contenido teórico asincrónico (tipo contenido_teorico) para la plataforma e-learning a partir de la desgrabación adjunta: módulos con secciones en prosa clara y un examen de autocomprobación por módulo. Si da para más de 2 módulos, generá primero los 2 primeros y decime cuáles siguen.",
+    presentacion:"Armá una presentación (tipo presentacion) para la plataforma e-learning a partir de la desgrabación adjunta, con los conceptos clave de la clase.",
+    examen:"Armá una evaluación teórica (tipo examen) a partir de los contenidos de la desgrabación adjunta.",
+    resumen:"Armá un apunte de la clase para los alumnos (documento descargable) a partir de la desgrabación adjunta: conceptos clave, pasos de la técnica, errores frecuentes y puntos para repasar."
+  };
+  const msg=`${PEDIDOS[tipo]} Usá solo lo que se dijo en la clase (sin inventar datos clínicos; si algo quedó incompleto o dudoso, marcalo para revisión del instructor) y dejá afuera la charla administrativa o informal.${notas?"\n\nIndicaciones: "+notas:""}${recortado?"\n\n(La desgrabación es muy larga y se recortó al principio de la clase.)":""}`;
+  const inp=document.getElementById("curso-ia-input");
+  if(inp){inp.value=msg;inp.style.height="auto";inp.style.height=Math.min(inp.scrollHeight,200)+"px";inp.focus();}
+  toast("Desgrabación adjunta: revisá el pedido y mandalo","inf");
+}
 function verDetalleReunion(id){
   const r=reuniones.find(r=>r.id===id);if(!r)return;
   document.getElementById("mrd-titulo").textContent="🎙️ "+r.titulo;
@@ -22503,7 +22581,8 @@ function verDetalleReunion(id){
     <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-start">
       ${r.estado==="listo"?`
       <button class="btn" style="font-size:11px" onclick="mrExportarPDF('${r.id}')">📄 PDF</button>
-      <button class="btn" style="font-size:11px" onclick="mrExportarWord('${r.id}')">📝 Word</button>`:""}
+      <button class="btn" style="font-size:11px" onclick="mrExportarWord('${r.id}')">📝 Word</button>
+      ${(r.transcripcion_diarizada?.length||r.transcripcion)?`<button class="btn" style="font-size:11px;color:var(--pu);border-color:var(--pu)" onclick="mrArmarMaterial('${r.id}')">📚 Armar material para un curso</button>`:""}`:""}
       <button class="btn" style="font-size:11px" onclick="mrAbrirAgregarAudio('${r.id}')">➕ Agregar audio</button>
       <button class="btn" style="font-size:11px" onclick="mrReanalizar('${r.id}')">🔄 Re-analizar</button>
       <button class="btn" style="font-size:11px;color:var(--re);border-color:var(--re)" onclick="mrEliminarReunion('${r.id}')">🗑️ Eliminar</button>

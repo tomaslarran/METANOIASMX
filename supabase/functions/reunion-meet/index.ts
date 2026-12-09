@@ -128,12 +128,13 @@ serve(async (req) => {
             const tipo = su ? "google" : an ? "anonimo" : ph ? "telefono" : "otro";
             const clave = su?.user || `${tipo}:${nombre.toLowerCase()}`;
             // Tiempo realmente conectado: suma de las sesiones (si alguien se cae y vuelve, no cuenta el hueco)
-            let seg = 0, ini = p.earliestStartTime, fin = p.latestEndTime;
+            let seg = 0, ses = 0, ini = p.earliestStartTime, fin = p.latestEndTime;
+            const tramos: { ini: string; fin: string | null }[] = [];
             try {
               const ss = await gfetch(token, `https://meet.googleapis.com/v2/${p.name}/participantSessions?pageSize=100`);
               for (const s of ss.participantSessions || []) {
                 const a = new Date(s.startTime).getTime(), b = s.endTime ? new Date(s.endTime).getTime() : Date.now();
-                if (!isNaN(a) && !isNaN(b) && b > a) seg += (b - a) / 1000;
+                if (!isNaN(a) && !isNaN(b) && b > a) { seg += (b - a) / 1000; ses++; tramos.push({ ini: s.startTime, fin: s.endTime || null }); }
               }
             } catch (_e) {
               const a = new Date(ini).getTime(), b = fin ? new Date(fin).getTime() : Date.now();
@@ -142,11 +143,13 @@ serve(async (req) => {
             const prev = porPersona.get(clave);
             if (prev) {
               prev.minutos += seg / 60;
+              prev.sesiones = (prev.sesiones || 0) + (ses || 1);
+              prev.tramos = [...(prev.tramos || []), ...tramos];
               if (ini && (!prev.inicio || ini < prev.inicio)) prev.inicio = ini;
               if (fin && (!prev.fin || fin > prev.fin)) prev.fin = fin;
               if (!fin) prev.conectado = true;
             } else {
-              porPersona.set(clave, { nombre, tipo, usuario: su?.user || null, inicio: ini || null, fin: fin || null, minutos: seg / 60, conectado: !fin });
+              porPersona.set(clave, { nombre, tipo, usuario: su?.user || null, inicio: ini || null, fin: fin || null, minutos: seg / 60, conectado: !fin, sesiones: ses || 1, tramos });
             }
           }
           pageToken = pp.nextPageToken || "";
