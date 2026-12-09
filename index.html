@@ -22035,9 +22035,11 @@ function renderReuniones(){
             <a class="btn" style="font-size:11px;text-decoration:none" href="${esc(r.meet_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🎥 Unirse</a>
             <button class="btn sec" style="font-size:11px" onclick="event.stopPropagation();arCopiarLink('${r.id}')">📋 Copiar link</button>
             <button class="btn sec" style="font-size:11px" onclick="event.stopPropagation();arAbrirAcceso('${r.id}')">🔓 Abrir acceso</button>
+            ${r.inicio&&new Date(r.inicio)<new Date()?`<button class="btn sec" style="font-size:11px" onclick="event.stopPropagation();arQuienEntro('${r.id}')">👥 Quién entró</button>`:""}
             <button class="btn sec" style="font-size:11px;color:var(--re)" onclick="event.stopPropagation();arCancelar('${r.id}')">Cancelar reunión</button>
           </div>
-          <div id="ar-resp-${r.id}" style="margin-top:8px;font-size:12px;color:var(--tx3)">${r.google_event_id?_arRespHTML(r.id):""}</div>`:""}
+          <div id="ar-resp-${r.id}" style="margin-top:8px;font-size:12px;color:var(--tx3)">${r.google_event_id?_arRespHTML(r.id):""}</div>
+          <div id="ar-asis-${r.id}" onclick="event.stopPropagation()">${Array.isArray(r.asistencia_meet)&&r.asistencia_meet.length?_arAsisHTML(r.asistencia_meet,r.asistencia_meet_en):""}</div>`:""}
           ${r.resumen?`<div style="font-size:12px;color:var(--tx2);margin-top:6px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${r.resumen}</div>`:""}
           ${r.estado==="procesando"?`<div style="margin-top:8px"><button class="btn" style="font-size:11px" onclick="event.stopPropagation();mrActualizar('${r.id}')">🔄 Actualizar estado</button></div>`:""}
         </div>
@@ -22214,6 +22216,25 @@ async function arAbrirAcceso(id){
     if(d.acceso==="OPEN") toast(d.antes==="OPEN"?"La sala ya estaba abierta: nadie tiene que admitir a los invitados":"Listo: la sala quedó abierta (antes estaba "+d.antes+")","ok");
     else toast("No se pudo abrir la sala ("+(d.acceso||"?")+"). Motivo: "+(d.error||"sin detalle"),"err");
   }catch(e){ toast("No se pudo revisar la sala: "+e.message,"err"); }
+}
+function _arAsisHTML(lista,en){
+  const hm=t=>t?new Date(t).toLocaleTimeString("es-AR",{timeZone:"America/Argentina/Salta",hour:"2-digit",minute:"2-digit"}):"—";
+  const filas=(lista||[]).slice().sort((a,b)=>String(a.nombre||"").localeCompare(String(b.nombre||""))).map(p=>`<tr><td style="padding:3px 8px 3px 0">${esc(p.nombre||"(sin nombre)")}${p.tipo==="anonimo"?` <span style="color:var(--tx3);font-size:11px">(sin cuenta de Google)</span>`:p.tipo==="telefono"?` <span style="color:var(--tx3);font-size:11px">(por teléfono)</span>`:""}</td><td style="padding:3px 8px">${hm(p.inicio)}</td><td style="padding:3px 8px">${p.conectado?"sigue conectado":hm(p.fin)}</td><td style="padding:3px 0;text-align:right">${Math.round(Number(p.minutos)||0)} min</td></tr>`).join("");
+  return `<div style="margin-top:8px;font-size:12px;background:var(--bg2,rgba(127,127,127,.06));border:1px solid var(--bd,rgba(127,127,127,.2));border-radius:8px;padding:8px 10px">
+    <div style="font-weight:600;margin-bottom:4px">👥 Entraron ${(lista||[]).length} persona${(lista||[]).length===1?"":"s"}${en?` <span style="font-weight:400;color:var(--tx3)">· consultado ${new Date(en).toLocaleString("es-AR",{timeZone:"America/Argentina/Salta",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}</span>`:""}</div>
+    <div style="overflow-x:auto"><table style="border-collapse:collapse;min-width:320px"><tr style="color:var(--tx3);font-size:11px"><td style="padding:2px 8px 2px 0">Nombre en Meet</td><td style="padding:2px 8px">Entró</td><td style="padding:2px 8px">Salió</td><td style="padding:2px 0;text-align:right">Conectado</td></tr>${filas}</table></div></div>`;
+}
+async function arQuienEntro(id){
+  const box=document.getElementById("ar-asis-"+id);if(!box)return;
+  box.innerHTML='<div style="margin-top:8px;font-size:12px;color:var(--tx3)">Consultando a Google Meet…</div>';
+  try{
+    const res=await fetch(`${SB}/functions/v1/reunion-meet`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},body:JSON.stringify({accion:"asistencia_meet",reunion_id:id})});
+    const d=await res.json().catch(()=>({}));
+    if(!res.ok||d.error)throw new Error(d.error||(res.status===400?"la función reunion-meet desplegada es una versión vieja (redeployar desde GitHub)":"Error "+res.status));
+    if(!d.registros){box.innerHTML='<div style="margin-top:8px;font-size:12px;color:#D97706">Meet todavía no tiene registro de esta reunión: aparece unos minutos después de que termina (o nadie entró).</div>';return;}
+    const r=(reuniones||[]).find(x=>x.id===id);if(r){r.asistencia_meet=d.asistencia;r.asistencia_meet_en=new Date().toISOString();}
+    box.innerHTML=_arAsisHTML(d.asistencia,new Date().toISOString())+(d.terminada===false?'<div style="font-size:11px;color:#D97706;margin-top:4px">La reunión sigue en curso: la lista puede cambiar.</div>':"");
+  }catch(e){box.innerHTML=`<div style="margin-top:8px;font-size:12px;color:#EF4444">No se pudo traer la asistencia: ${esc(e.message)}</div>`;}
 }
 function arCopiarLink(id){
   const r=(reuniones||[]).find(x=>x.id===id);if(!r||!r.meet_url)return;
