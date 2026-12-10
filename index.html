@@ -34072,6 +34072,8 @@ function _mspCursoBody(nombre,res,circ,hosp){
   return{nombre,msp_residencia:res||null,msp_circuito:circ||"residentes",msp_hospital:hosp||null,linea_negocio:MSP_LINEA,estado:"En curso",tipo:"Práctico",modalidad:"Presencial",
     fecha_inicio:p.inicio,fecha_fin:p.fin,tiene_clases:true,publicacion_aprobada:true,aprobado_para_publicar_por:loggedUser?.nombre||null,creado_por:loggedUser?.nombre||null,arancel:0};
 }
+// La grilla de Cursos usa la lista cargada al entrar: refrescarla al crear o editar residencias
+async function _mspRefrescarCursos(){try{cursos=await sb("cursos?select=*&order=created_at.desc");renderCursos();}catch(e){}}
 async function mspGuardarCurso(id){
   const v=k=>document.getElementById(k).value.trim();
   const nombre=v("mspc-nombre"),res=v("mspc-res");
@@ -34079,7 +34081,7 @@ async function mspGuardarCurso(id){
   try{
     if(id)await sb(`cursos?id=eq.${id}`,{method:"PATCH",body:JSON.stringify({nombre,msp_residencia:res,msp_circuito:v("mspc-circ"),msp_hospital:v("mspc-hosp")||null})});
     else await sb("cursos",{method:"POST",body:JSON.stringify(_mspCursoBody(nombre,res,v("mspc-circ"),v("mspc-hosp")))});
-    document.getElementById("modal-mspc")?.remove();toast("✓ Curso guardado","ok");await loadMsp();
+    document.getElementById("modal-mspc")?.remove();toast("✓ Curso guardado","ok");await loadMsp();await _mspRefrescarCursos();
   }catch(e){toast("Error: "+String(e.message||e).slice(0,120),"err");}
 }
 function mspCursosVarios(){
@@ -34098,7 +34100,7 @@ async function mspGuardarCursosVarios(){
   try{
     const body=nuevos.map(f=>_mspCursoBody(`Programa MSP — Residencia de ${f[0]}`,f[0],/espec/i.test(f[2]||"")?"especialistas":"residentes",f[1]||null));
     await sb("cursos",{method:"POST",body:JSON.stringify(body)});
-    document.getElementById("modal-mspc")?.remove();toast(`✓ ${nuevos.length} curso${nuevos.length===1?"":"s"} creado${nuevos.length===1?"":"s"}`,"ok");await loadMsp();
+    document.getElementById("modal-mspc")?.remove();toast(`✓ ${nuevos.length} curso${nuevos.length===1?"":"s"} creado${nuevos.length===1?"":"s"}`,"ok");await loadMsp();await _mspRefrescarCursos();
   }catch(e){toast("Error: "+String(e.message||e).slice(0,120),"err");}
 }
 // ── Padrón (residentes y especialistas inscriptos en los cursos del programa) ──
