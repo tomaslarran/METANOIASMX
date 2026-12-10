@@ -92,17 +92,30 @@ serve(async (req) => {
   const body: any = await req.json().catch(() => ({}));
   const accion = body.accion || "crear";
   const activo = !!usr && (!usr.estado || usr.estado === "activo");
-  // Los instructores solo pueden traer la asistencia de Meet de una práctica del programa (la revisan y certifican ellos)
-  const permitido = activo && (usr!.rol === "admin" || (usr!.rol === "instructor" && accion === "asistencia_meet"));
-  if (!permitido) return new Response(JSON.stringify({ error: "Solo los administradores pueden agendar reuniones" }), { status: 403, headers: J });
+  // Los instructores asignados a residencias del convenio agendan y gestionan reuniones de SUS cursos del programa
+  const esAdmin = activo && usr!.rol === "admin";
+  const esInstr = activo && usr!.rol === "instructor";
+  if (!esAdmin && !esInstr) return new Response(JSON.stringify({ error: "Solo administradores e instructores del programa pueden usar las reuniones de Meet" }), { status: 403, headers: J });
+  let misCursos = new Set<string>();
+  if (esInstr) {
+    const { data: fichas } = await supabase.from("instructores").select("id").ilike("email", (user.email ?? "").trim());
+    const ids = (fichas || []).map((x) => x.id);
+    if (ids.length) {
+      const { data: ci } = await supabase.from("curso_instructores").select("curso_id,cursos!inner(linea_negocio)").in("instructor_id", ids).eq("cursos.linea_negocio", "MSP / Convenio");
+      misCursos = new Set((ci || []).map((x) => x.curso_id));
+    }
+    if (!misCursos.size) return new Response(JSON.stringify({ error: "No estás asignado a ninguna residencia del programa" }), { status: 403, headers: J });
+  }
+  // deno-lint-ignore no-explicit-any
+  const puedeReunion = (r: any) => esAdmin || (!!r && r.ambito === "msp" && !!r.curso_id && misCursos.has(r.curso_id));
 
   try {
     if (accion === "asistencia_meet") {
       // Quién entró de verdad a la reunión: lo informa Meet cuando termina (registros de conferencia)
-      const q = supabase.from("reuniones").select("id,meet_url,inicio,duracion_min,ambito,clase_id");
+      const q = supabase.from("reuniones").select("id,meet_url,inicio,duracion_min,ambito,clase_id,curso_id");
       const { data: r } = body.reunion_id ? await q.eq("id", body.reunion_id).maybeSingle() : await q.eq("clase_id", body.clase_id || "").order("created_at", { ascending: false }).limit(1).maybeSingle();
       if (!r) throw new Error("No hay reunión de Meet vinculada");
-      if (usr!.rol !== "admin" && r.ambito !== "msp") throw new Error("Solo reuniones del programa de residencias");
+      if (!puedeReunion(r)) throw new Error("Solo reuniones de tus residencias del programa");
       const code = (String(r.meet_url || "").match(/meet\.google\.com\/([a-z0-9-]+)/i) || [])[1];
       if (!code) throw new Error("La reunión no tiene link de Meet");
       const token = await googleToken();
@@ -161,6 +174,7 @@ serve(async (req) => {
       return new Response(JSON.stringify({ ok: true, reunion_id: r.id, registros: registros.length, terminada, asistencia }), { headers: J });
     }
 
+    if (accion === "estado" && !esAdmin) throw new Error("Solo administradores");
     if (accion === "estado") {
       const token = await googleToken();
       const cal = await gfetch(token, "https://www.googleapis.com/calendar/v3/calendars/primary");
@@ -171,10 +185,10 @@ serve(async (req) => {
       // Respuestas de los invitados a la invitación (aceptó / rechazó / tal vez / sin respuesta)
       const ids = ((body.reunion_ids || []) as unknown[]).map(String).filter(Boolean).slice(0, 30);
       if (!ids.length) return new Response(JSON.stringify({ ok: true, respuestas: {} }), { headers: J });
-      const { data: rs } = await supabase.from("reuniones").select("id,google_event_id").in("id", ids);
+      const { data: rs } = await supabase.from("reuniones").select("id,google_event_id,ambito,curso_id").in("id", ids);
       const token = await googleToken();
       const respuestas: Record<string, unknown> = {};
-      await Promise.all((rs || []).filter((r) => r.google_event_id).map(async (r) => {
+      await Promise.all((rs || []).filter((r) => r.google_event_id && puedeReunion(r)).map(async (r) => {
         try {
           const ev = await gfetch(token, `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(r.google_event_id)}`);
           // deno-lint-ignore no-explicit-any
@@ -189,15 +203,17 @@ serve(async (req) => {
     }
 
     if (accion === "abrir_acceso") {
-      const { data: r } = await supabase.from("reuniones").select("id,meet_url").eq("id", body.reunion_id).maybeSingle();
+      const { data: r } = await supabase.from("reuniones").select("id,meet_url,ambito,curso_id").eq("id", body.reunion_id).maybeSingle();
+      if (!puedeReunion(r)) throw new Error("Solo reuniones de tus residencias del programa");
       if (!r?.meet_url) throw new Error("La reunión no tiene link de Meet");
       const token = await googleToken();
       return new Response(JSON.stringify({ ok: true, ...(await abrirSala(token, r.meet_url)) }), { headers: J });
     }
 
     if (accion === "cancelar") {
-      const { data: r } = await supabase.from("reuniones").select("id,google_event_id").eq("id", body.reunion_id).maybeSingle();
+      const { data: r } = await supabase.from("reuniones").select("id,google_event_id,ambito,curso_id").eq("id", body.reunion_id).maybeSingle();
       if (!r) throw new Error("Reunión no encontrada");
+      if (!puedeReunion(r)) throw new Error("Solo reuniones de tus residencias del programa");
       if (r.google_event_id) {
         const token = await googleToken();
         try {
@@ -211,6 +227,7 @@ serve(async (req) => {
     }
 
     if (accion !== "crear") throw new Error("Acción desconocida");
+    if (esInstr && (body.ambito !== "msp" || !misCursos.has(String(body.curso_id || "")))) throw new Error("Elegí una de tus residencias del programa");
     if (body.ambito === "msp") {
       const { error: eCol } = await supabase.from("reuniones").select("ambito,clase_id,curso_id").limit(1);
       if (eCol) throw new Error("Falta correr sql_reuniones_msp.sql en Supabase para vincular reuniones al programa");

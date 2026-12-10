@@ -301,6 +301,9 @@ body.rol-instructor .sitem.inst-visible,
 body.rol-instructor .ssub.inst-visible{display:flex!important}
 body.rol-instructor .sgroup-items{max-height:600px!important}
 body.rol-instructor .cd-tab-adm{display:none!important}
+body.rol-instructor.inst-msp #nav-reuniones{display:flex!important}
+body.rol-instructor .reun-no-inst{display:none!important}
+#pg-reuniones.vista-virtual .reun-v-res,#pg-reuniones.vista-resumen .reun-v-virt{display:none!important}
 body.rol-instructor .inst-hide-instructor,body.rol-instructor #inst-activo-filter{display:none!important}
 body.rol-instructor.inst-msp #nav-msp{display:flex!important}
 body.rol-instructor .cd-tab-archivos{display:flex!important}
@@ -1348,14 +1351,18 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
 <div id="pg-reuniones" style="display:none">
   <div class="pgh">
     <div class="pgh-left">
-      <div class="pgt">🎙️ Reuniones</div>
-      <div class="pgs">Transcripción, análisis y seguimiento de compromisos</div>
+      <div class="pgt" id="reun-titulo">🎙️ Reuniones</div>
+      <div class="pgs" id="reun-sub">Transcripción, análisis y seguimiento de compromisos</div>
     </div>
     <div class="pgh-right" style="display:flex;gap:8px">
-      <button class="btn sec" onclick="toggleReunionesAgente()" id="btn-agente-reuniones">🤖 Agente</button>
-      <button class="btn sec" onclick="abrirAgendarReunion()">📅 Agendar con Meet</button>
-      <button class="btn" onclick="openAddReunion()">+ Nueva reunión</button>
+      <button class="btn sec reun-v-res reun-no-inst" onclick="toggleReunionesAgente()" id="btn-agente-reuniones">🤖 Agente</button>
+      <button class="btn reun-v-virt" onclick="abrirAgendarReunion()">📅 Agendar con Meet</button>
+      <button class="btn reun-v-res reun-no-inst" onclick="openAddReunion()">+ Nueva reunión</button>
     </div>
+  </div>
+  <div class="fbar reun-no-inst" id="reun-vistas" style="margin-bottom:12px">
+    <button class="fb" data-v="virtual" onclick="reunSetVista('virtual')">🎥 Reuniones virtuales</button>
+    <button class="fb" data-v="resumen" onclick="reunSetVista('resumen')">📝 Resúmenes de reuniones</button>
   </div>
   <!-- Panel agente (colapsable) -->
   <div id="panel-agente-reuniones" style="display:none;background:var(--surf);border:1px solid var(--b);border-radius:var(--rlg);margin-bottom:16px;overflow:hidden">
@@ -1376,7 +1383,7 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
     <input class="search" id="reun-sq" type="text" placeholder="Buscar reunión..." oninput="reunSearch=this.value;renderReuniones()">
     <button class="si2" onclick="reunSearch='';document.getElementById('reun-sq').value='';renderReuniones()">✕</button>
   </div>
-  <div style="display:flex;gap:6px;margin:-4px 0 8px;flex-wrap:wrap" id="reun-ambito">
+  <div class="reun-no-inst" style="display:flex;gap:6px;margin:-4px 0 8px;flex-wrap:wrap" id="reun-ambito">
     <button class="btn sm" data-a="" onclick="reunAmbito='';renderReuniones()">Todas</button>
     <button class="btn sm" data-a="msp" onclick="reunAmbito='msp';renderReuniones()">🏛 Programa de residencias</button>
     <button class="btn sm" data-a="emp" onclick="reunAmbito='emp';renderReuniones()">🏢 Empresas</button>
@@ -22074,6 +22081,11 @@ const tareasCurso_global={};
 
 /* ── REUNIONES ── */
 let reuniones=[],reunSearch="",reunAmbito="";
+let reunVista=localStorage.getItem("reun_vista")||"resumen";
+// Reunión virtual = agendada por Meet. Resumen = reunión con audio/desgrabación (una de Meet con audio aparece en las dos)
+function _reunEsVirtual(r){return !!(r.meet_url||r.google_event_id);}
+function _reunTieneResumen(r){return !_reunEsVirtual(r)||!!(r.transcripcion||r.transcripcion_diarizada||r.resumen||(Array.isArray(r.audios)&&r.audios.length)||r.estado==="procesando"||r.estado==="listo");}
+function reunSetVista(v){reunVista=v;localStorage.setItem("reun_vista",v);renderReuniones();}
 let reunChatHistorial=[];
 
 /* ── COMUNICACIONES ── */
@@ -22092,16 +22104,23 @@ async function loadReuniones(){
 
 function renderReuniones(){
   const cont=document.getElementById("reuniones-list");if(!cont)return;
-  if(!reuniones.length){
+  if(!reuniones.length&&loggedUser?.rol!=="instructor"&&reunVista!=="virtual"){
     cont.innerHTML=`<div class="empty"><div class="ei">🎙️</div>No hay reuniones aún. <button class="btn" onclick="openAddReunion()" style="margin-top:8px">+ Nueva reunión</button></div>`;
     return;
   }
-  let list=reuniones;
+  if(loggedUser?.rol==="instructor")reunVista="virtual";
+  const pg=document.getElementById("pg-reuniones");
+  if(pg){pg.classList.toggle("vista-virtual",reunVista==="virtual");pg.classList.toggle("vista-resumen",reunVista!=="virtual");}
+  document.querySelectorAll("#reun-vistas [data-v]").forEach(b=>b.classList.toggle("on",b.dataset.v===reunVista));
+  const tt=document.getElementById("reun-titulo"),ts=document.getElementById("reun-sub");
+  if(tt)tt.textContent=reunVista==="virtual"?"🎥 Reuniones virtuales":"📝 Resúmenes de reuniones";
+  if(ts)ts.textContent=reunVista==="virtual"?"Reuniones por Google Meet: invitaciones, link, respuestas y asistencia":"Audios desgrabados: resumen, decisiones y compromisos";
+  let list=reunVista==="virtual"?reuniones.filter(_reunEsVirtual):reuniones.filter(_reunTieneResumen);
   document.querySelectorAll("#reun-ambito [data-a]").forEach(b=>b.classList.toggle("pri",b.dataset.a===reunAmbito));
   if(reunAmbito==="msp")list=list.filter(r=>r.ambito==="msp");
   else if(reunAmbito==="emp")list=list.filter(r=>r.ambito!=="msp");
   if(reunSearch){const Q=reunSearch.toLowerCase();list=list.filter(r=>(r.titulo||"").toLowerCase().includes(Q)||(r.sociedad||"").toLowerCase().includes(Q)||(r.participantes||[]).join(" ").toLowerCase().includes(Q));}
-  if(!list.length){cont.innerHTML=`<div class="empty"><div class="ei">🔍</div>${reunSearch?`Sin resultados para "${esc(reunSearch)}"`:"No hay reuniones en este filtro"}</div>`;return;}
+  if(!list.length){cont.innerHTML=`<div class="empty"><div class="ei">${reunSearch?"🔍":reunVista==="virtual"?"🎥":"🎙️"}</div>${reunSearch?`Sin resultados para "${esc(reunSearch)}"`:reunVista==="virtual"?"No hay reuniones virtuales. Agendá una con «📅 Agendar con Meet».":"No hay reuniones en este filtro"}</div>`;return;}
   const estadoInfo={
     listo:{icon:"✅",col:"var(--gr)",txt:"Analizado"},
     procesando:{icon:"⏳",col:"var(--am)",txt:"Procesando..."},
@@ -22191,7 +22210,7 @@ async function arCambioAmbito(pre){
     sc.innerHTML=`<option value="">Cargando…</option>`;
     try{_arMsp.cursos=await sb(`cursos?linea_negocio=eq.${encodeURIComponent(MSP_LINEA)}&select=id,nombre,msp_residencia&order=nombre.asc`)||[];}catch(e){_arMsp.cursos=[];}
   }
-  sc.innerHTML=`<option value="">— Sin residencia (reunión general del programa) —</option>`+_arMsp.cursos.map(c=>`<option value="${c.id}">${esc(c.msp_residencia||c.nombre)}</option>`).join("");
+  sc.innerHTML=(loggedUser?.rol==="instructor"?"":`<option value="">— Sin residencia (reunión general del programa) —</option>`)+_arMsp.cursos.map(c=>`<option value="${c.id}">${esc(c.msp_residencia||c.nombre)}</option>`).join("");
   if(pre?.curso_id)sc.value=pre.curso_id;
   await arCambioMspCurso(pre);
 }
@@ -22238,7 +22257,9 @@ async function abrirAgendarReunion(pre){
   document.getElementById("ar-fecha").value=m.toISOString().split("T")[0];
   document.getElementById("ar-hora").value="10:00";
   document.getElementById("ar-dur").value="60";
-  document.getElementById("ar-soc").value=pre?.ambito==="msp"?"MSP":"";
+  const _arInst=loggedUser?.rol==="instructor";
+  document.getElementById("ar-soc").value=(pre?.ambito==="msp"||_arInst)?"MSP":"";
+  document.getElementById("ar-soc").disabled=_arInst;
   document.getElementById("ar-msp-info").textContent="";
   arCambioAmbito(pre);
   document.getElementById("ar-otros").value="";
@@ -22671,7 +22692,7 @@ function verDetalleReunion(id){
       <div><span style="font-size:11px;color:var(--tx3)">Fecha</span><div style="font-size:13px;font-weight:600">${r.fecha?fmt(r.fecha):"—"}</div></div>
       <div><span style="font-size:11px;color:var(--tx3)">Duración</span><div style="font-size:13px;font-weight:600">${dur}</div></div>
       <div><span style="font-size:11px;color:var(--tx3)">Sociedad</span><div style="font-size:13px;font-weight:600">${r.sociedad||"—"}</div></div>
-      <div><span style="font-size:11px;color:var(--tx3)">Participantes</span><div style="font-size:13px;font-weight:600">${partic}</div></div>
+      <div><span style="font-size:11px;color:var(--tx3)">Participantes</span><div style="font-size:13px;font-weight:600">${esc(partic)}</div></div>
     </div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-start">
       ${r.estado==="listo"?`
@@ -22680,7 +22701,7 @@ function verDetalleReunion(id){
       ${(r.transcripcion_diarizada?.length||r.transcripcion)?`<button class="btn" style="font-size:11px;color:var(--pu);border-color:var(--pu)" onclick="mrArmarMaterial('${r.id}')">📚 Armar material para un curso</button>`:""}`:""}
       <button class="btn" style="font-size:11px" onclick="mrAbrirAgregarAudio('${r.id}')">➕ Agregar audio</button>
       <button class="btn" style="font-size:11px" onclick="mrReanalizar('${r.id}')">🔄 Re-analizar</button>
-      <button class="btn" style="font-size:11px;color:var(--re);border-color:var(--re)" onclick="mrEliminarReunion('${r.id}')">🗑️ Eliminar</button>
+      ${loggedUser?.rol==="instructor"?"":`<button class="btn" style="font-size:11px;color:var(--re);border-color:var(--re)" onclick="mrEliminarReunion('${r.id}')">🗑️ Eliminar</button>`}
     </div>
   </div>`;
 

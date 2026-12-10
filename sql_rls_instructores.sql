@@ -128,11 +128,11 @@ CREATE POLICY "instructor_sus_cursos" ON clase_items AS RESTRICTIVE FOR ALL TO a
   USING (NOT (SELECT public.es_instructor()) OR public.inst_mi_clase(clase_id))
   WITH CHECK (NOT (SELECT public.es_instructor()) OR public.inst_mi_clase(clase_id));
 
--- reuniones: solo las de sus prácticas (nada de las reuniones internas de la empresa)
+-- reuniones: solo las del programa de sus residencias (nada de las reuniones internas de la empresa)
 DROP POLICY IF EXISTS "instructor_sus_cursos" ON reuniones;
 CREATE POLICY "instructor_sus_cursos" ON reuniones AS RESTRICTIVE FOR ALL TO authenticated
-  USING (NOT (SELECT public.es_instructor()) OR (clase_id IS NOT NULL AND public.inst_mi_curso(curso_id)))
-  WITH CHECK (NOT (SELECT public.es_instructor()) OR (clase_id IS NOT NULL AND public.inst_mi_curso(curso_id)));
+  USING (NOT (SELECT public.es_instructor()) OR (ambito = 'msp' AND public.inst_mi_curso(curso_id)))
+  WITH CHECK (NOT (SELECT public.es_instructor()) OR (ambito = 'msp' AND public.inst_mi_curso(curso_id)));
 
 -- 4. Alumnos: solo los inscriptos en sus cursos; no crea ni borra alumnos.
 DROP POLICY IF EXISTS "instructor_sus_alumnos" ON alumnos;
