@@ -1031,9 +1031,13 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
             <div class="sitem ssub comu-visible inst-visible logi-visible" onclick="setTareaFilter('En Progreso')" id="nav-ep">En progreso <span class="sitem-badge" id="badge-ep">—</span></div>
             <div class="sitem ssub comu-visible inst-visible logi-visible" onclick="setTareaFilter('Bloqueado')" id="nav-bl">Bloqueadas <span class="sitem-badge" id="badge-bl">—</span></div>
           </div>
-          <div class="sitem" onclick="goPage('reuniones',this)" id="nav-reuniones">
+          <div class="sitem" onclick="reunIrVista('virtual',this)" id="nav-reuniones">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+            Reuniones virtuales
+          </div>
+          <div class="sitem" onclick="reunIrVista('resumen',this)" id="nav-reuniones-res">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-            Reuniones
+            Resúmenes de reuniones
             <span class="sitem-badge" id="badge-reuniones" style="display:none"></span>
           </div>
           <div class="sitem comu-visible inst-visible" onclick="goPage('calendario',this)" id="nav-calendario">
@@ -1366,7 +1370,7 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
       <button class="btn reun-v-res reun-no-inst" onclick="openAddReunion()">+ Nueva reunión</button>
     </div>
   </div>
-  <div class="fbar reun-no-inst" id="reun-vistas" style="margin-bottom:12px">
+  <div class="fbar reun-no-inst" id="reun-vistas" style="display:none">
     <button class="fb" data-v="virtual" onclick="reunSetVista('virtual')">🎥 Reuniones virtuales</button>
     <button class="fb" data-v="resumen" onclick="reunSetVista('resumen')">📝 Resúmenes de reuniones</button>
   </div>
@@ -22176,6 +22180,7 @@ let reunVista=localStorage.getItem("reun_vista")||"resumen";
 function _reunEsVirtual(r){return !!(r.meet_url||r.google_event_id);}
 function _reunTieneResumen(r){return !_reunEsVirtual(r)||!!(r.transcripcion||r.transcripcion_diarizada||r.resumen||(Array.isArray(r.audios)&&r.audios.length)||r.estado==="procesando"||r.estado==="listo");}
 function reunSetVista(v){reunVista=v;localStorage.setItem("reun_vista",v);renderReuniones();}
+function reunIrVista(v,el){reunVista=v;localStorage.setItem("reun_vista",v);goPage('reuniones',el);renderReuniones();}
 let reunChatHistorial=[];
 
 /* ── COMUNICACIONES ── */
@@ -22200,6 +22205,8 @@ function renderReuniones(){
   }
   if(loggedUser?.rol==="instructor")reunVista="virtual";
   const pg=document.getElementById("pg-reuniones");
+  if(pg&&pg.style.display!=="none"){const nv=document.getElementById("nav-reuniones"),nr=document.getElementById("nav-reuniones-res");
+    if(nv&&nr&&(nv.classList.contains("on")||nr.classList.contains("on"))){nv.classList.toggle("on",reunVista==="virtual");nr.classList.toggle("on",reunVista!=="virtual");}}
   if(pg){pg.classList.toggle("vista-virtual",reunVista==="virtual");pg.classList.toggle("vista-resumen",reunVista!=="virtual");}
   document.querySelectorAll("#reun-vistas [data-v]").forEach(b=>b.classList.toggle("on",b.dataset.v===reunVista));
   const tt=document.getElementById("reun-titulo"),ts=document.getElementById("reun-sub");
