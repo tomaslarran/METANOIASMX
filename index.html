@@ -301,6 +301,7 @@ body.rol-instructor .sitem.inst-visible,
 body.rol-instructor .ssub.inst-visible{display:flex!important}
 body.rol-instructor .sgroup-items{max-height:600px!important}
 body.rol-instructor .cd-tab-adm{display:none!important}
+body.rol-instructor.inst-msp #nav-msp{display:flex!important}
 body.rol-instructor .cd-tab-archivos{display:flex!important}
 body.rol-instructor .cd-tab-adm[onclick*="cd-archivos"]{display:flex!important}
 body.rol-instructor .cd-tab-adm[onclick*="cd-clases"]{display:flex!important}
@@ -1051,12 +1052,12 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
             <div class="sitem ssub comu-visible inst-visible" onclick="setCursoFilter('borrador')" id="nav-cbor">Borradores</div>
             <div class="sitem ssub comu-visible inst-visible" onclick="setCursoFilter('completados')" id="nav-ccom">Completados</div>
           </div>
-          <div class="sitem inst-visible" onclick="goPage('alumnos',this)" id="nav-alumnos">
+          <div class="sitem" onclick="goPage('alumnos',this)" id="nav-alumnos">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             Alumnos
             <span class="sitem-badge" id="badge-alumnos">—</span>
           </div>
-          <div class="sitem inst-visible comu-visible" onclick="goPage('instructores',this)" id="nav-instructores">
+          <div class="sitem comu-visible" onclick="goPage('instructores',this)" id="nav-instructores">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/><path d="M17 11l2 2 4-4"/></svg>
             Instructores
             <span class="sitem-badge" id="badge-instructores">—</span>
@@ -5773,7 +5774,12 @@ async function loadAll(){
       sb("instructor_especialidades?select=*").catch(()=>[])
     ]);
     fillGlobal();
-    if(loggedUser?.rol==="instructor")await loadMisCursosInstructor();
+    if(loggedUser?.rol==="instructor"){
+      await loadMisCursosInstructor();
+      // Programa MSP solo para instructores asignados a alguna residencia del convenio
+      const esMsp=cursos.some(c=>c.linea_negocio===MSP_LINEA&&_misCursoIdsInstructor?.has(c.id));
+      document.body.classList.toggle("inst-msp",esMsp);
+    }
     renderTareas();
     renderCursos();
     renderAlumnos();
@@ -33769,7 +33775,9 @@ function _mspMesActual(){return today().slice(0,7);}
 function renderMsp(){
   const el=document.getElementById("msp-body");if(!el)return;
   if(!_msp.per){el.innerHTML='<div class="empty">No hay un período del convenio cargado. Correr <b>sql_programa_msp_fase1.sql</b>.</div>';return;}
-  const tabs=[["tablero","📊 Tablero"],["cursos","🏥 Residencias"],["padron","👥 Padrón"],["practicas","🩺 Prácticas y asistencia"],["validaciones","✅ Validaciones"],["documentos","📄 Documentos"]];
+  let tabs=[["tablero","📊 Tablero"],["cursos","🏥 Residencias"],["padron","👥 Padrón"],["practicas","🩺 Prácticas y asistencia"],["validaciones","✅ Validaciones"],["documentos","📄 Documentos"]];
+  // El instructor solo carga y certifica la asistencia de sus prácticas
+  if(loggedUser?.rol==="instructor"){tabs=[["practicas","🩺 Prácticas y asistencia"]];_msp.tab="practicas";}
   const p=_msp.per;
   el.innerHTML=`
     <div style="font-size:12px;color:var(--tx3);margin-bottom:10px">${esc(p.nombre)} · ${fmt(p.inicio)} → ${fmt(p.fin)} · día 180: <b>${fmt(p.dia_180)}</b> · informe final: <b>${fmt(p.fecha_informe_final)}</b> · expediente ${esc(p.expediente||"")}</div>
