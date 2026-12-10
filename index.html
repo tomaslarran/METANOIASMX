@@ -170,6 +170,10 @@ body.light-mode .sel option{background:#ffffff;color:#1A1D2E}
 .pg-title-sub{font-size:12px;color:var(--tx3);margin-top:2px}
 .pgt{font-family:var(--fc);font-size:22px;font-weight:700;letter-spacing:-0.02em}
 .pgs{font-size:12px;color:var(--tx3);margin-top:2px}
+.msg-del{opacity:0;background:none;border:none;cursor:pointer;font-size:12px;padding:2px;color:var(--tx3);transition:opacity .15s}
+.msg-row:hover .msg-del{opacity:.8}
+@media(hover:none){.msg-del{opacity:.5}}
+.conv-item:hover{background:var(--surf2)}
 
 /* ── SECTION LABEL ── */
 .sl{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1.2px;color:var(--tx3);margin:20px 0 6px 2px;display:flex;align-items:center;gap:8px}
@@ -1693,20 +1697,27 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
 <!-- ══ MENSAJES INTERNOS ══ -->
 <div id="pg-mensajes" style="display:none">
   <div class="pg-header">
-    <div><div class="pg-title">💬 Mensajes</div><div class="pg-title-sub">Conversaciones internas del equipo</div></div>
+    <div><div class="pg-title">💬 Chats</div><div class="pg-title-sub">Mensajes internos con el equipo y los instructores</div></div>
     <button class="btn pri" onclick="nuevaConversacion()">+ Nueva conversación</button>
   </div>
   <div id="msgs-layout" style="display:flex;gap:14px;height:calc(100vh - 160px);min-height:400px">
-    <div id="msgs-conv-list" style="width:260px;min-width:200px;border:1px solid var(--b);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;flex-shrink:0">
-      <div style="padding:12px 14px;font-size:11px;font-weight:700;color:var(--tx3);border-bottom:1px solid var(--b);text-transform:uppercase;letter-spacing:.5px">Conversaciones</div>
+    <div id="msgs-conv-list" style="width:300px;min-width:220px;border:1px solid var(--b);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;flex-shrink:0;background:var(--surf)">
+      <div style="padding:10px;border-bottom:1px solid var(--b)">
+        <input id="msgs-conv-q" class="search" placeholder="Buscar conversación..." oninput="_mensQ=this.value;_renderConvItems()" style="width:100%;box-sizing:border-box">
+      </div>
       <div id="msgs-conv-items" style="flex:1;overflow-y:auto"><div style="padding:16px;font-size:12px;color:var(--tx3);text-align:center">Cargando...</div></div>
     </div>
-    <div id="msgs-thread-panel" style="flex:1;display:flex;flex-direction:column;border:1px solid var(--b);border-radius:12px;overflow:hidden;min-width:0">
-      <div id="msgs-thread-header" style="padding:12px 16px;border-bottom:1px solid var(--b);font-size:13px;font-weight:600;color:var(--tx);display:flex;align-items:center;gap:6px"><button id="msgs-back-btn" onclick="cerrarConversacionMobile()" style="display:none;background:none;border:none;color:var(--tx);font-size:16px;cursor:pointer;padding:0 4px 0 0;line-height:1">←</button><span id="msgs-thread-header-txt">Seleccioná una conversación</span></div>
-      <div id="msgs-thread-msgs" style="flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:8px"><div style="text-align:center;color:var(--tx3);font-size:12px;margin-top:40px">Seleccioná una conversación para ver los mensajes</div></div>
-      <div id="msgs-thread-input" style="display:none;padding:10px 12px;border-top:1px solid var(--b);display:flex;gap:8px">
-        <textarea id="msgs-msg-input" placeholder="Escribí un mensaje..." rows="2" style="flex:1;resize:none;border:1px solid var(--b);border-radius:8px;padding:8px;font-size:13px;background:var(--surf);color:var(--tx);font-family:inherit" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();enviarMensajeInterno()}"></textarea>
-        <button class="btn pri" onclick="enviarMensajeInterno()" style="padding:8px 14px;align-self:flex-end">Enviar</button>
+    <div id="msgs-thread-panel" style="flex:1;display:flex;flex-direction:column;border:1px solid var(--b);border-radius:12px;overflow:hidden;min-width:0;background:var(--surf)">
+      <div id="msgs-thread-header" style="padding:10px 14px;border-bottom:1px solid var(--b);font-size:14px;font-weight:600;color:var(--tx);display:flex;align-items:center;gap:10px;min-height:56px;box-sizing:border-box">
+        <button id="msgs-back-btn" onclick="cerrarConversacionMobile()" style="display:none;background:none;border:none;color:var(--tx);font-size:18px;cursor:pointer;padding:0 4px 0 0;line-height:1">←</button>
+        <span id="msgs-thread-avatar"></span>
+        <span id="msgs-thread-header-txt" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Seleccioná una conversación</span>
+        <button id="msgs-del-conv" class="btn sm" style="display:none;color:var(--re);border-color:var(--re)" title="Eliminar esta conversación de tu lista" onclick="eliminarConversacion()">🗑 Eliminar conversación</button>
+      </div>
+      <div id="msgs-thread-msgs" style="flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:6px;background:var(--bg2)"><div style="margin:auto;text-align:center;color:var(--tx3);font-size:13px"><div style="font-size:34px;margin-bottom:6px">💬</div>Elegí una conversación de la lista<br>o empezá una nueva</div></div>
+      <div id="msgs-thread-input" style="display:none;padding:10px 12px;border-top:1px solid var(--b);gap:8px;align-items:flex-end">
+        <textarea id="msgs-msg-input" placeholder="Escribí un mensaje… (Enter envía, Shift+Enter baja de línea)" rows="1" style="flex:1;resize:none;border:1px solid var(--b);border-radius:18px;padding:9px 14px;font-size:13px;background:var(--surf);color:var(--tx);font-family:inherit;max-height:120px" oninput="this.style.height='auto';this.style.height=Math.min(this.scrollHeight,120)+'px'" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();enviarMensajeInterno()}"></textarea>
+        <button class="btn pri" onclick="enviarMensajeInterno()" style="padding:9px 16px;border-radius:18px">Enviar</button>
       </div>
     </div>
   </div>
@@ -2021,7 +2032,7 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
       <div id="comp-pag" style="display:flex;justify-content:center;align-items:center;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--b)"></div>
     </div>
 
-    <div id="comp-warning" style="display:none;font-size:11px;color:var(--al);background:rgba(255,165,0,.08);border:1px solid rgba(255,165,0,.2);border-radius:8px;padding:8px 12px;margin-top:8px">
+    <div id="comp-warning" style="display:none;font-size:11px;color:var(--am);background:rgba(255,165,0,.08);border:1px solid rgba(255,165,0,.2);border-radius:8px;padding:8px 12px;margin-top:8px">
       ⚠️ Se muestran los primeros 2.000 registros en los gráficos. Usá los filtros de fecha para acotar el análisis.
     </div>
   </div>
@@ -7784,7 +7795,7 @@ async function loadInstMat(cursoId){
             ${m.inventario?.observaciones?`<div style="font-size:11px;color:var(--tx3);margin-top:2px;font-style:italic">📝 ${esc(m.inventario.observaciones)}</div>`:""}
             ${noAlcanzaEnFechas
               ?`<div style="font-size:11px;color:var(--re);margin-top:3px;font-weight:600">❌ No alcanza el stock en estas fechas: se necesitan ${totalNecesario} en simultáneo (este curso ${Number(m.cantidad_estimada)} + ${detalleConflictos}) pero hay ${stockTotal}</div>`
-              :conflictos.length?`<div style="font-size:11px;color:var(--al);margin-top:3px">⚠️ También lo usa ${detalleConflictos} — entre todos suman ${totalNecesario} de ${stockTotal}, alcanza</div>`:""}
+              :conflictos.length?`<div style="font-size:11px;color:var(--am);margin-top:3px">⚠️ También lo usa ${detalleConflictos} — entre todos suman ${totalNecesario} de ${stockTotal}, alcanza</div>`:""}
           </div>
           <button class="btn" onclick="removeCursoMaterial('${m.id}','${cursoId}')" style="padding:3px 8px;color:var(--re);font-size:11px">✕</button>
         </div>`;
@@ -7984,7 +7995,7 @@ async function loadInscriptos(cursoId){
           ✓ Certificados aprobados por <strong>${esc(curso.certificados_aprobados_por||"")}</strong>${curso.certificados_aprobados_en?` · ${fmt(curso.certificados_aprobados_en.slice(0,10))}`:""} — ya se pueden emitir con la firma del instructor.
         </div>`;
       }else{
-        h+=`<div style="background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.3);border-radius:var(--r);padding:10px 14px;margin-bottom:14px;font-size:12px;color:var(--al);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        h+=`<div style="background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.3);border-radius:var(--r);padding:10px 14px;margin-bottom:14px;font-size:12px;color:var(--am);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
           <span>⏳ Pendiente de aprobación de <strong>${esc(`${instructorAsignado.nombre||""} ${instructorAsignado.apellido||""}`.trim())}</strong> — los certificados no se pueden emitir hasta que apruebe (su firma va en el diploma).</span>
           ${puedoAprobar?`<button class="btn sm pri" style="font-size:12px" onclick="aprobarCertificadosCurso('${cursoId}')">✅ Aprobar y firmar certificados</button>`:""}
         </div>`;
@@ -8024,17 +8035,18 @@ async function loadInscriptos(cursoId){
         </tr></thead><tbody>`;
       insc.forEach(i=>{
         const a=i.alumnos||{};
-        const stColor=i.estado==="Pagado"||i.estado==="Certificado"?"var(--gr)":i.estado==="Baja"?"var(--re)":i.estado==="Lista espera"?"var(--tx3)":"var(--al)";
+        const stColor=i.estado==="Pagado"||i.estado==="Certificado"?"var(--gr)":i.estado==="Baja"?"var(--re)":i.estado==="Lista espera"?"var(--tx3)":"var(--am)";
+        const stBg=i.estado==="Pagado"||i.estado==="Certificado"?"var(--gl)":i.estado==="Baja"?"var(--rl2)":i.estado==="Lista espera"?"var(--surf2)":"var(--al)";
         h+=`<tr style="border-bottom:1px solid var(--b)">
           <td style="padding:8px">${a.nombre||""} ${a.apellido||""}</td>
           <td style="padding:8px;color:var(--tx2)">${a.dni||"—"}</td>
           <td style="padding:8px">
-            <select style="background:#1A1D2E;border:1px solid var(--b);border-radius:6px;color:${stColor};font-size:12px;font-weight:600;cursor:pointer;padding:3px 6px" onchange="updateEstadoInscripcion('${i.id}',this.value,'${cursoId}')">
-              <option value="Inscripto" style="background:#1A1D2E;color:#F0F0F5"${i.estado==="Inscripto"?" selected":""}>Inscripto</option>
-              <option value="Lista espera" style="background:#1A1D2E;color:#F0F0F5"${i.estado==="Lista espera"?" selected":""}>Lista espera</option>
-              <option value="Pagado" style="background:#1A1D2E;color:#F0F0F5"${i.estado==="Pagado"?" selected":""}>Pagado</option>
-              <option value="Certificado" style="background:#1A1D2E;color:#F0F0F5"${i.estado==="Certificado"?" selected":""}>Certificado</option>
-              <option value="Baja" style="background:#1A1D2E;color:#F0F0F5"${i.estado==="Baja"?" selected":""}>Baja</option>
+            <select style="background:${stBg};border:1px solid ${stColor};border-radius:14px;color:${stColor};font-size:12px;font-weight:600;cursor:pointer;padding:3px 6px" onchange="updateEstadoInscripcion('${i.id}',this.value,'${cursoId}')">
+              <option value="Inscripto" style="background:var(--surf);color:var(--tx)"${i.estado==="Inscripto"?" selected":""}>Inscripto</option>
+              <option value="Lista espera" style="background:var(--surf);color:var(--tx)"${i.estado==="Lista espera"?" selected":""}>Lista espera</option>
+              <option value="Pagado" style="background:var(--surf);color:var(--tx)"${i.estado==="Pagado"?" selected":""}>Pagado</option>
+              <option value="Certificado" style="background:var(--surf);color:var(--tx)"${i.estado==="Certificado"?" selected":""}>Certificado</option>
+              <option value="Baja" style="background:var(--surf);color:var(--tx)"${i.estado==="Baja"?" selected":""}>Baja</option>
             </select>
           </td>
           <td style="padding:8px;color:var(--tx2)">${i.monto_abonado?"$"+Number(i.monto_abonado).toLocaleString("es-AR"):"—"}</td>
@@ -8387,7 +8399,7 @@ function _renderNPSPanel(el,cursoId,respuestas,insc,envios=[]){
       </div>
       <div style="display:flex;gap:14px;font-size:11px;flex-wrap:wrap">
         <span style="color:var(--gr)">● Promotores 9-10: <strong>${promotores}</strong></span>
-        <span style="color:var(--al)">● Pasivos 7-8: <strong>${pasivos}</strong></span>
+        <span style="color:var(--am)">● Pasivos 7-8: <strong>${pasivos}</strong></span>
         <span style="color:var(--re)">● Detractores ≤6: <strong>${detractores}</strong></span>
         <span style="color:var(--tx3)">Total: <strong>${total}</strong></span>
       </div>
@@ -8448,7 +8460,7 @@ function _renderNPSPanel(el,cursoId,respuestas,insc,envios=[]){
         <div style="font-size:13px;font-weight:700;color:var(--tx);margin-bottom:3px">📱 Encuesta por WhatsApp</div>
         <div style="font-size:11px;color:var(--tx3)">
           ${conTelefono} alumno${conTelefono!==1?'s':''} con teléfono · ${sinTelefono} sin teléfono
-          ${enviadosCount?` · <span style="color:var(--al)">${enviadosCount} enviado${enviadosCount!==1?'s':''}</span> · <span style="color:var(--gr)">${respondidosCount} respondido${respondidosCount!==1?'s':''}</span>${fallidosCount?` · <span style="color:var(--re)">⚠️ ${fallidosCount} fallido${fallidosCount!==1?'s':''}</span>`:''}`:''}
+          ${enviadosCount?` · <span style="color:var(--am)">${enviadosCount} enviado${enviadosCount!==1?'s':''}</span> · <span style="color:var(--gr)">${respondidosCount} respondido${respondidosCount!==1?'s':''}</span>${fallidosCount?` · <span style="color:var(--re)">⚠️ ${fallidosCount} fallido${fallidosCount!==1?'s':''}</span>`:''}`:''}
           ${ultimoEnvio?` · Último envío ${fmt(ultimoEnvio.created_at?.slice(0,10))}`:''}
         </div>
       </div>
@@ -8456,7 +8468,7 @@ function _renderNPSPanel(el,cursoId,respuestas,insc,envios=[]){
         📤 Enviar encuesta WA
       </button>
     </div>
-    ${sinTelefono>0?`<div style="font-size:11px;color:var(--al);margin-top:8px">⚠ ${sinTelefono} alumno${sinTelefono!==1?'s':''} sin teléfono registrado no recibirán la encuesta.</div>`:''}
+    ${sinTelefono>0?`<div style="font-size:11px;color:var(--am);margin-top:8px">⚠ ${sinTelefono} alumno${sinTelefono!==1?'s':''} sin teléfono registrado no recibirán la encuesta.</div>`:''}
     <div style="font-size:10px;color:var(--tx3);margin-top:6px;font-style:italic">Requiere template Meta <code>nps_experiencia_metanoia</code> aprobado. El alumno responde con un número y el bot lo registra automáticamente; después le pregunta qué podemos mejorar.</div>
   </div>`;
 
@@ -8878,7 +8890,7 @@ async function loadInstrumentosPanel(){
       ${instrs.map(i=>`<div style="display:flex;align-items:center;gap:12px;padding:10px 12px;background:var(--surf2);border-radius:8px;border:1px solid var(--b)">
         <div style="flex:1;min-width:0">
           <div style="font-size:13px;font-weight:600;color:var(--tx)">${esc(i.nombre)}</div>
-          <div style="font-size:11px;color:var(--tx3);margin-top:2px">${(i.items||[]).length} ítems · Escala ${i.escala?.min||1}–${i.escala?.max||5} · Máx ${i.score_maximo||'—'} pts · Aprobación ${i.score_aprobacion||'—'} pts${i.personalizado?' · <span style="color:var(--al)">Personalizado</span>':''}</div>
+          <div style="font-size:11px;color:var(--tx3);margin-top:2px">${(i.items||[]).length} ítems · Escala ${i.escala?.min||1}–${i.escala?.max||5} · Máx ${i.score_maximo||'—'} pts · Aprobación ${i.score_aprobacion||'—'} pts${i.personalizado?' · <span style="color:var(--am)">Personalizado</span>':''}</div>
         </div>
         <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:var(--tx2);white-space:nowrap">
           <input type="checkbox" ${i.activo?'checked':''} onchange="toggleInstrActivo('${i.id}',this.checked)" style="cursor:pointer"> Activo
@@ -13631,37 +13643,72 @@ async function loadMensajesInternos(){
   }catch{}
 }
 
+// ── Chats internos: lista con último mensaje, búsqueda, mensajes por día, borrar mensaje propio y ocultar conversación ──
+let _mensConvs=[],_mensQ="";
+const _MENS_COL=["#7C3AED","#3B82F6","#10B981","#F59E0B","#EC4899","#14B8A6"];
+function _mensColor(id){let h=0;for(const ch of String(id||""))h=(h*31+ch.charCodeAt(0))>>>0;return _MENS_COL[h%_MENS_COL.length];}
+function _mensAvatar(nombre,id,size){const s=size||36;return `<div style="width:${s}px;height:${s}px;border-radius:50%;background:${_mensColor(id)};display:flex;align-items:center;justify-content:center;color:#fff;font-size:${Math.round(s*.36)}px;font-weight:700;flex-shrink:0">${esc(initials(nombre||"?"))}</div>`;}
+function _mensDia(d){const x=new Date(d);x.setHours(0,0,0,0);return x.getTime();}
+function _mensHora(ts){
+  const d=new Date(ts),hoy=_mensDia(new Date()),dia=_mensDia(d);
+  if(dia===hoy)return d.toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit"});
+  if(dia===hoy-864e5)return "Ayer";
+  if(hoy-dia<6*864e5)return d.toLocaleDateString("es-AR",{weekday:"short"});
+  return d.toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit"});
+}
+function _mensOculto(m){return Array.isArray(m.oculto_para)&&m.oculto_para.includes(loggedUser?.id);}
+// Trae los mensajes con la columna oculto_para; si todavía no existe (falta el SQL), sin ella
+async function _mensFetch(q,cols){
+  try{return await sb(`${q}&select=${cols},oculto_para`);}
+  catch(e){if(/oculto_para/.test(String(e.message||e)))return await sb(`${q}&select=${cols}`);throw e;}
+}
+
 async function renderConvList(){
   if(!loggedUser)return;
   const cont=document.getElementById("msgs-conv-items");
   if(!cont)return;
-  cont.innerHTML=`<div style="padding:16px;font-size:12px;color:var(--tx3);text-align:center">Cargando...</div>`;
+  if(!_mensConvs.length)cont.innerHTML=`<div style="padding:16px;font-size:12px;color:var(--tx3);text-align:center">Cargando...</div>`;
   try{
-    // Cargar conversaciones únicas (enviados + recibidos)
+    const cols="id,from_user_id,from_nombre,to_user_id,to_nombre,contenido,created_at,leido";
     const [sent,recv]=await Promise.all([
-      sb(`mensajes_internos?from_user_id=eq.${loggedUser.id}&select=to_user_id,to_nombre,created_at,leido&order=created_at.desc`),
-      sb(`mensajes_internos?to_user_id=eq.${loggedUser.id}&select=from_user_id,from_nombre,created_at,leido&order=created_at.desc`)
+      _mensFetch(`mensajes_internos?from_user_id=eq.${loggedUser.id}&order=created_at.desc`,cols),
+      _mensFetch(`mensajes_internos?to_user_id=eq.${loggedUser.id}&order=created_at.desc`,cols)
     ]);
-    // Construir mapa de conversaciones por userId
     const convMap={};
-    sent.forEach(m=>{if(!convMap[m.to_user_id])convMap[m.to_user_id]={userId:m.to_user_id,nombre:m.to_nombre,lastTime:m.created_at,unread:0};});
-    recv.forEach(m=>{
-      if(!convMap[m.from_user_id])convMap[m.from_user_id]={userId:m.from_user_id,nombre:m.from_nombre,lastTime:m.created_at,unread:0};
-      if(!m.leido)convMap[m.from_user_id].unread=(convMap[m.from_user_id].unread||0)+1;
+    [...sent,...recv].filter(m=>!_mensOculto(m)).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)).forEach(m=>{
+      const mine=m.from_user_id===loggedUser.id;
+      const uid=mine?m.to_user_id:m.from_user_id,nom=mine?m.to_nombre:m.from_nombre;
+      if(!convMap[uid])convMap[uid]={userId:uid,nombre:nom,lastTime:m.created_at,last:m.contenido||"",lastMine:mine,unread:0};
+      if(!mine&&!m.leido)convMap[uid].unread++;
     });
-    const convs=Object.values(convMap).sort((a,b)=>new Date(b.lastTime)-new Date(a.lastTime));
-    if(!convs.length){cont.innerHTML=`<div style="padding:16px;font-size:12px;color:var(--tx3);text-align:center">Ninguna conversación todavía</div>`;return;}
-    cont.innerHTML=convs.map(c=>`
-      <div onclick="abrirConversacion('${c.userId}','${esc(c.nombre).replace(/'/g,"&#39;")}',this)"
-        style="padding:12px 14px;cursor:pointer;border-bottom:1px solid var(--b);display:flex;align-items:center;gap:10px${_mensConvActiva?.userId===c.userId?";background:var(--surf2)":""}"
-        class="conv-item">
-        <div style="width:34px;height:34px;border-radius:50%;background:var(--pu);display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;font-weight:700;flex-shrink:0">${esc(c.nombre).charAt(0).toUpperCase()}</div>
-        <div style="flex:1;min-width:0">
-          <div style="font-size:13px;font-weight:${c.unread?"700":"500"}">${esc(c.nombre)}</div>
-          ${c.unread?`<div style="font-size:10px;background:var(--re);color:#fff;border-radius:8px;padding:1px 6px;display:inline-block">${c.unread} sin leer</div>`:""}
-        </div>
-      </div>`).join("");
+    _mensConvs=Object.values(convMap).sort((a,b)=>new Date(b.lastTime)-new Date(a.lastTime));
+    _renderConvItems();
   }catch(e){cont.innerHTML=`<div style="padding:16px;font-size:12px;color:var(--re)">Error cargando conversaciones</div>`;}
+}
+function _renderConvItems(){
+  const cont=document.getElementById("msgs-conv-items");if(!cont)return;
+  let list=_mensConvs;
+  if(_mensQ){const q=_normTxt(_mensQ);list=list.filter(c=>_normTxt(c.nombre+" "+c.last).includes(q));}
+  if(!_mensConvs.length){cont.innerHTML=`<div style="padding:24px 16px;font-size:12px;color:var(--tx3);text-align:center">Todavía no tenés conversaciones.<br><br><button class="btn sm pri" onclick="nuevaConversacion()">+ Nueva conversación</button></div>`;return;}
+  if(!list.length){cont.innerHTML=`<div style="padding:16px;font-size:12px;color:var(--tx3);text-align:center">Sin resultados</div>`;return;}
+  cont.innerHTML=list.map(c=>{
+    const act=_mensConvActiva?.userId===c.userId;
+    const prev=(c.lastMine?"Vos: ":"")+c.last.replace(/\s+/g," ");
+    return `<div onclick="abrirConversacion('${c.userId}','${esc(c.nombre).replace(/'/g,"\\'")}',this)" class="conv-item"
+      style="padding:10px 12px;cursor:pointer;border-bottom:1px solid var(--b);display:flex;align-items:center;gap:10px;${act?"background:var(--surf2);":""}">
+      ${_mensAvatar(c.nombre,c.userId,40)}
+      <div style="flex:1;min-width:0">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span style="flex:1;min-width:0;font-size:13px;font-weight:${c.unread?"700":"600"};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.nombre)}</span>
+          <span style="font-size:10px;color:${c.unread?"var(--pu)":"var(--tx3)"};flex-shrink:0">${_mensHora(c.lastTime)}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;margin-top:2px">
+          <span style="flex:1;min-width:0;font-size:12px;color:${c.unread?"var(--tx)":"var(--tx3)"};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(prev)}</span>
+          ${c.unread?`<span style="background:var(--pu);color:#fff;border-radius:10px;font-size:10px;font-weight:700;padding:1px 7px;flex-shrink:0">${c.unread}</span>`:""}
+        </div>
+      </div>
+    </div>`;
+  }).join("");
 }
 
 async function abrirConversacion(userId,nombre,el){
@@ -13670,39 +13717,77 @@ async function abrirConversacion(userId,nombre,el){
   if(el)el.style.background="var(--surf2)";
   const headerTxt=document.getElementById("msgs-thread-header-txt");
   if(headerTxt)headerTxt.textContent=nombre;
+  const av=document.getElementById("msgs-thread-avatar");if(av)av.innerHTML=_mensAvatar(nombre,userId,34);
+  const del=document.getElementById("msgs-del-conv");if(del)del.style.display="";
   document.getElementById("msgs-layout")?.classList.add("thread-open");
   const inputDiv=document.getElementById("msgs-thread-input");
   if(inputDiv)inputDiv.style.display="flex";
   const msgCont=document.getElementById("msgs-thread-msgs");
   if(msgCont)msgCont.innerHTML=`<div style="text-align:center;font-size:12px;color:var(--tx3)">Cargando...</div>`;
   try{
-    // Marcar como leídos
     await sb(`mensajes_internos?to_user_id=eq.${loggedUser.id}&from_user_id=eq.${userId}&leido=eq.false`,
       {method:"PATCH",body:JSON.stringify({leido:true})});
     loadMensajesInternos();
-    // Cargar mensajes
     const [sent,recv]=await Promise.all([
-      sb(`mensajes_internos?from_user_id=eq.${loggedUser.id}&to_user_id=eq.${userId}&select=*&order=created_at.asc`),
-      sb(`mensajes_internos?from_user_id=eq.${userId}&to_user_id=eq.${loggedUser.id}&select=*&order=created_at.asc`)
+      _mensFetch(`mensajes_internos?from_user_id=eq.${loggedUser.id}&to_user_id=eq.${userId}&order=created_at.asc`,"*"),
+      _mensFetch(`mensajes_internos?from_user_id=eq.${userId}&to_user_id=eq.${loggedUser.id}&order=created_at.asc`,"*")
     ]);
-    _mensajes=[...sent,...recv].sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+    _mensajes=[...sent,...recv].filter(m=>!_mensOculto(m)).sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
     renderMensajesThread();
+    const c=_mensConvs.find(x=>x.userId===userId);if(c&&c.unread){c.unread=0;_renderConvItems();}
+    setTimeout(()=>document.getElementById("msgs-msg-input")?.focus(),50);
   }catch(e){if(msgCont)msgCont.innerHTML=`<div style="text-align:center;font-size:12px;color:var(--re)">Error cargando mensajes</div>`;}
 }
 
 function renderMensajesThread(){
   const cont=document.getElementById("msgs-thread-msgs");
   if(!cont)return;
-  if(!_mensajes.length){cont.innerHTML=`<div style="text-align:center;color:var(--tx3);font-size:12px;margin-top:40px">Comenzá la conversación</div>`;return;}
+  if(!_mensajes.length){cont.innerHTML=`<div style="margin:auto;text-align:center;color:var(--tx3);font-size:13px"><div style="font-size:30px;margin-bottom:6px">👋</div>Escribí el primer mensaje a ${esc(_mensConvActiva?.nombre||"")}</div>`;return;}
+  const hoy=_mensDia(new Date());let diaPrev=null;
   cont.innerHTML=_mensajes.map(m=>{
     const mine=m.from_user_id===loggedUser?.id;
-    const hora=new Date(m.created_at).toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit"});
-    return `<div style="display:flex;flex-direction:column;align-items:${mine?"flex-end":"flex-start"};gap:2px">
-      <div style="background:${mine?"var(--pu)":"var(--surf2)"};color:${mine?"#fff":"var(--tx)"};padding:8px 12px;border-radius:${mine?"12px 12px 2px 12px":"12px 12px 12px 2px"};font-size:13px;max-width:75%">${esc(m.contenido)}</div>
-      <div style="font-size:10px;color:var(--tx3)">${hora}</div>
+    const d=new Date(m.created_at),dia=_mensDia(d);
+    let sep="";
+    if(dia!==diaPrev){diaPrev=dia;
+      const txt=dia===hoy?"Hoy":dia===hoy-864e5?"Ayer":d.toLocaleDateString("es-AR",{weekday:"long",day:"numeric",month:"long"});
+      sep=`<div style="align-self:center;font-size:11px;color:var(--tx3);background:var(--surf);border:1px solid var(--b);border-radius:10px;padding:2px 10px;margin:8px 0 4px">${esc(txt)}</div>`;}
+    const hora=d.toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit"});
+    return `${sep}<div class="msg-row" style="display:flex;align-items:flex-end;gap:6px;justify-content:${mine?"flex-end":"flex-start"}">
+      ${mine?`<button class="msg-del" title="Borrar este mensaje (para los dos)" onclick="borrarMensajeInterno('${m.id}')">🗑</button>`:""}
+      <div style="background:${mine?"var(--pu)":"var(--surf)"};color:${mine?"#fff":"var(--tx)"};${mine?"":"border:1px solid var(--b);"}padding:7px 11px 5px;border-radius:${mine?"14px 14px 4px 14px":"14px 14px 14px 4px"};font-size:13px;max-width:72%;white-space:pre-wrap;word-wrap:break-word;line-height:1.4">${esc(m.contenido)}<div style="font-size:10px;margin-top:2px;text-align:right;opacity:.7">${hora}${mine&&m.leido?" · leído":""}</div></div>
     </div>`;
   }).join("");
   cont.scrollTop=cont.scrollHeight;
+}
+
+async function borrarMensajeInterno(id){
+  if(!confirm("¿Borrar este mensaje? Se borra para los dos."))return;
+  try{
+    await sb(`mensajes_internos?id=eq.${id}&from_user_id=eq.${loggedUser.id}`,{method:"DELETE"});
+    _mensajes=_mensajes.filter(m=>m.id!==id);renderMensajesThread();renderConvList();
+  }catch(e){toast("No se pudo borrar: "+e.message,"err");}
+}
+
+async function eliminarConversacion(){
+  const c=_mensConvActiva;if(!c||!loggedUser)return;
+  if(!confirm(`¿Eliminar la conversación con ${c.nombre}?\n\nDesaparece de tu lista. A ${c.nombre} no se le borra nada, y si te vuelve a escribir aparece de nuevo.`))return;
+  try{
+    const me=loggedUser.id;
+    const pend=_mensajes.filter(m=>!_mensOculto(m));
+    for(let i=0;i<pend.length;i+=10){
+      await Promise.all(pend.slice(i,i+10).map(m=>sb(`mensajes_internos?id=eq.${m.id}`,{method:"PATCH",body:JSON.stringify({oculto_para:[...(m.oculto_para||[]),me],...(m.to_user_id===me?{leido:true}:{})})})));
+    }
+    _mensConvActiva=null;_mensajes=[];
+    document.getElementById("msgs-thread-header-txt").textContent="Seleccioná una conversación";
+    document.getElementById("msgs-thread-avatar").innerHTML="";
+    document.getElementById("msgs-del-conv").style.display="none";
+    document.getElementById("msgs-thread-input").style.display="none";
+    document.getElementById("msgs-thread-msgs").innerHTML=`<div style="margin:auto;text-align:center;color:var(--tx3);font-size:13px">Conversación eliminada de tu lista.</div>`;
+    document.getElementById("msgs-layout")?.classList.remove("thread-open");
+    renderConvList();loadMensajesInternos();toast("✓ Conversación eliminada","ok");
+  }catch(e){
+    toast(/oculto_para/.test(String(e.message||e))?"Falta correr sql_chats_ocultar.sql en Supabase":"No se pudo eliminar: "+e.message,"err");
+  }
 }
 
 async function enviarMensajeInterno(){
@@ -13721,7 +13806,8 @@ async function enviarMensajeInterno(){
       organizacion_id:loggedUser.organizacion_id||null
     })});
     if(m)_mensajes.push(m);
-    renderMensajesThread();
+    input.style.height="auto";
+    renderMensajesThread();renderConvList();
     await createNotif(_mensConvActiva.userId,"mensaje_interno",null,`${loggedUser.nombre||"Alguien"}: ${contenido.substring(0,60)}${contenido.length>60?"...":""}`);
   }catch(e){toast("Error enviando mensaje: "+e.message,"err");input.value=contenido;}
 }
