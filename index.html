@@ -301,6 +301,7 @@ body.rol-instructor .sitem.inst-visible,
 body.rol-instructor .ssub.inst-visible{display:flex!important}
 body.rol-instructor .sgroup-items{max-height:600px!important}
 body.rol-instructor .cd-tab-adm{display:none!important}
+body.rol-instructor .inst-hide-instructor,body.rol-instructor #inst-activo-filter{display:none!important}
 body.rol-instructor.inst-msp #nav-msp{display:flex!important}
 body.rol-instructor .cd-tab-archivos{display:flex!important}
 body.rol-instructor .cd-tab-adm[onclick*="cd-archivos"]{display:flex!important}
@@ -1057,7 +1058,7 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
             Alumnos
             <span class="sitem-badge" id="badge-alumnos">—</span>
           </div>
-          <div class="sitem comu-visible" onclick="goPage('instructores',this)" id="nav-instructores">
+          <div class="sitem inst-visible comu-visible" onclick="goPage('instructores',this)" id="nav-instructores">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/><path d="M17 11l2 2 4-4"/></svg>
             Instructores
             <span class="sitem-badge" id="badge-instructores">—</span>
@@ -1656,8 +1657,9 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
   <div class="pg-header">
     <div><div class="pg-title">Instructores</div><div class="pg-title-sub">Docentes y facilitadores de simulación</div></div>
     <div class="pg-header-actions">
-      <button class="btn" id="inst-btn-plat" onclick="instAbrirEnvioPlataforma()" title="Dar de alta a los instructores en la plataforma e-learning">🌐 Enviar a la plataforma</button>
-      <button class="btn pri" onclick="openNewModal()">+ Nuevo instructor</button>
+      <button class="btn admin-only-el" onclick="instAbrirInvitarPanel()" title="Crear el usuario del panel a los instructores (les llega un mail para entrar)">✉️ Invitar al panel</button>
+      <button class="btn admin-only-el" id="inst-btn-plat" onclick="instAbrirEnvioPlataforma()" title="Dar de alta a los instructores en la plataforma e-learning">🌐 Enviar a la plataforma</button>
+      <button class="btn pri inst-hide-instructor" onclick="openNewModal()">+ Nuevo instructor</button>
     </div>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center">
@@ -12423,6 +12425,9 @@ function renderEspPills(containerId, selectedIds){
 }
 function _toggleInstEsp(id){const i=_instEspSel.indexOf(id);if(i>=0)_instEspSel.splice(i,1);else _instEspSel.push(id);renderEspPills("i-esp-pills",_instEspSel);}
 function _togglePfEsp(id){const i=_pfEspSel.indexOf(id);if(i>=0)_pfEspSel.splice(i,1);else _pfEspSel.push(id);renderEspPills("pf-esp-pills",_pfEspSel);}
+function _instEspNombres(instructorId){
+  return instructorEsps.filter(r=>r.instructor_id===instructorId).map(r=>(especialidades.find(x=>x.id===r.especialidad_id)||{}).nombre).filter(Boolean).join(", ");
+}
 function _getInstEspTags(instructorId){
   const ids=instructorEsps.filter(r=>r.instructor_id===instructorId).map(r=>r.especialidad_id);
   if(!ids.length)return "";
@@ -12433,7 +12438,8 @@ function _getInstEspTags(instructorId){
 const _instEsUNT=p=>/Instructor capacitado UNT/i.test((p&&p.notas)||"");
 function instGetVisible(){
   let list=instructores;
-  if(instSearch)list=list.filter(i=>`${i.nombre} ${i.apellido} ${i.especialidad||""} ${i.institucion||""}`.toLowerCase().includes(instSearch.toLowerCase()));
+  if(loggedUser?.rol==="instructor")list=list.filter(i=>i.activo!==false);
+  if(instSearch){const q=_normTxt(instSearch);list=list.filter(i=>_normTxt(`${i.nombre} ${i.apellido} ${i.especialidad||""} ${i.institucion||""} ${_instEspNombres(i.id)}`).includes(q));}
   if(instActivo!=="")list=list.filter(i=>String(i.activo===true||i.activo===null||i.activo===undefined?true:i.activo)===instActivo);
   if(instUNT==="si")list=list.filter(_instEsUNT);
   else if(instUNT==="no")list=list.filter(i=>!_instEsUNT(i));
@@ -12449,21 +12455,98 @@ function renderInstructores(){
   const list=instGetVisible();
   if(!list.length){c.innerHTML=`<div class="empty"><div class="ei">👨‍🏫</div>No hay instructores${instSearch?" con esa búsqueda":""}. Agregá el primero.</div>`;return}
   const colores=["#7C3AED","#3B82F6","#10B981","#F59E0B","#EC4899","#14B8A6"];
+  const ro=loggedUser?.rol==="instructor";
   c.innerHTML=`<div class="entity-grid">${list.map((p,i)=>`
-    <div class="entity-card" onclick="editInstructor('${p.id}')">
+    <div class="entity-card" ${ro?'style="cursor:default"':`onclick="editInstructor('${p.id}')"`}>
       <div class="entity-avatar" style="background:${colores[i%colores.length]}22;color:${colores[i%colores.length]}">${initials((p.nombre||"")+" "+(p.apellido||""))}</div>
       ${!p.activo?`<span style="position:absolute;top:10px;right:10px;font-size:10px;background:#33333380;color:var(--tx3);border-radius:4px;padding:2px 6px">Inactivo</span>`:""}
       <div class="entity-name">${esc(p.apellido)}, ${esc(p.nombre)}</div>
       ${_instEsUNT(p)?`<div style="margin:2px 0 4px"><span title="Capacitado por Metanoia en el programa de instructores (UNT)" style="display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:700;color:#7C3AED;background:#7C3AED18;border:1px solid #7C3AED50;border-radius:10px;padding:2px 8px">🎓 Instructor capacitado UNT</span></div>`:""}
-      ${_instPlatBadge(p)}
+      ${ro?"":_instPlatBadge(p)}
       <div class="entity-sub" style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;min-height:20px">${_getInstEspTags(p.id)||`<span style="color:var(--tx3);font-size:11px">Sin especialidad</span>`}${p.matricula?`<span style="color:var(--tx3);font-size:11px">· Mat. ${esc(p.matricula)}</span>`:""}</div>
       <div class="entity-meta">
         ${p.institucion?`<div class="entity-row"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>${esc(p.institucion)}</div>`:""}
         ${p.email?`<div class="entity-row"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>${esc(p.email)}</div>`:""}
-        ${p.telefono?`<div class="entity-row"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 13a19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 3.62 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>${esc(p.telefono)}</div>`:""}
-        ${(()=>{const nt=(p.notas||"").replace(/^🎓 Instructor capacitado UNT\s*·?\s*/,"");return nt?`<div class="entity-row" style="color:var(--tx3);font-style:italic">${esc(nt.slice(0,60))}${nt.length>60?"...":""}</div>`:"";})()}
+        ${!ro&&p.telefono?`<div class="entity-row"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 13a19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 3.62 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>${esc(p.telefono)}</div>`:""}
+        ${ro?"":(()=>{const nt=(p.notas||"").replace(/^🎓 Instructor capacitado UNT\s*·?\s*/,"");return nt?`<div class="entity-row" style="color:var(--tx3);font-style:italic">${esc(nt.slice(0,60))}${nt.length>60?"...":""}</div>`:"";})()}
       </div>
     </div>`).join("")}</div>`;
+}
+
+// ── Invitar instructores al panel (crea su usuario con rol instructor; solo admin) ──
+let _instInv={sel:new Set(),q:"",unt:"",res:{}};
+async function instAbrirInvitarPanel(){
+  if(loggedUser?.rol!=="admin"){toast("Solo administradores","err");return;}
+  await loadUsuarios();
+  _instInv={sel:new Set(),q:"",unt:"",res:{}};
+  document.getElementById("modal-inst-inv")?.remove();
+  const el=document.createElement("div");el.id="modal-inst-inv";
+  el.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:10001;display:flex;align-items:center;justify-content:center;padding:16px";
+  el.onclick=e=>{if(e.target===el)el.remove();};
+  el.innerHTML=`<div style="background:var(--surf);border-radius:14px;padding:20px;width:100%;max-width:640px;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 8px 32px rgba(0,0,0,.28)">
+    <div style="font-weight:700;font-size:15px">✉️ Invitar instructores al panel</div>
+    <div style="font-size:12px;color:var(--tx3);margin:4px 0 12px">A cada uno le llega un mail para crear su contraseña y entrar con rol <b>instructor</b>: ve sus cursos, sus tareas, el calendario, los instructores y (si está asignado al convenio) la asistencia de sus prácticas.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <input class="search" style="flex:1;min-width:180px" placeholder="Buscar por nombre, email o especialidad..." oninput="_instInv.q=this.value;_instInvRender()">
+      <select class="mini-sel" onchange="_instInv.unt=this.value;_instInvRender()"><option value="">Todos</option><option value="si">🎓 Capacitados UNT</option><option value="no">Sin capacitación UNT</option></select>
+      <button class="btn sm" onclick="_instInvTodos()">Tildar los visibles</button>
+    </div>
+    <div id="inst-inv-list" style="overflow-y:auto;flex:1;border:1px solid var(--b);border-radius:8px"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:8px">
+      <span id="inst-inv-cnt" style="font-size:12px;color:var(--tx3)"></span>
+      <div style="display:flex;gap:8px"><button class="btn sm" onclick="document.getElementById('modal-inst-inv').remove()">Cerrar</button>
+      <button class="btn pri sm" id="inst-inv-btn" onclick="_instInvEnviar()">Invitar</button></div>
+    </div></div>`;
+  document.body.appendChild(el);_instInvRender();
+}
+function _instInvUsuario(i){const em=(i.email||"").trim().toLowerCase();return em?users.find(u=>(u.email||"").trim().toLowerCase()===em):null;}
+function _instInvLista(){
+  let l=instructores.filter(i=>i.activo!==false);
+  if(_instInv.unt==="si")l=l.filter(_instEsUNT);else if(_instInv.unt==="no")l=l.filter(i=>!_instEsUNT(i));
+  if(_instInv.q){const q=_normTxt(_instInv.q);l=l.filter(i=>_normTxt(`${i.nombre} ${i.apellido} ${i.email||""} ${_instEspNombres(i.id)}`).includes(q));}
+  return l.sort((a,b)=>(a.apellido||"").localeCompare(b.apellido||""));
+}
+function _instInvRender(){
+  const box=document.getElementById("inst-inv-list");if(!box)return;
+  const l=_instInvLista();
+  box.innerHTML=l.map(i=>{
+    const u=_instInvUsuario(i),r=_instInv.res[i.id];
+    let estado,dis=false;
+    if(r)estado=r.ok?`<span style="color:var(--gr)">✓ ${esc(r.msg)}</span>`:`<span style="color:var(--re)">✗ ${esc(r.msg)}</span>`;
+    else if(!i.email){estado='<span style="color:var(--tx3)">Sin email</span>';dis=true;}
+    else if(u){estado=`<span style="color:var(--tx3)">Ya tiene usuario (${esc(u.rol||"")}${u.estado==="pendiente"?", invitación pendiente":""})</span>`;dis=true;}
+    else estado="";
+    if(dis||r)_instInv.sel.delete(i.id);
+    const esp=_instEspNombres(i.id);
+    return `<label style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-bottom:1px solid var(--b);${dis||r?"opacity:.6;":"cursor:pointer;"}">
+      <input type="checkbox" ${dis||r?"disabled":""} ${_instInv.sel.has(i.id)?"checked":""} onchange="this.checked?_instInv.sel.add('${i.id}'):_instInv.sel.delete('${i.id}');_instInvCnt()">
+      <div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:500">${esc(i.apellido||"")}, ${esc(i.nombre||"")}${_instEsUNT(i)?' <span title="Capacitado UNT">🎓</span>':""}</div>
+      <div style="font-size:11px;color:var(--tx3)">${esc(i.email||"")}${esp?` · ${esc(esp)}`:""}</div></div>
+      <div style="font-size:11px;text-align:right;max-width:200px">${estado}</div></label>`;
+  }).join("")||'<div style="padding:14px;text-align:center;font-size:12px;color:var(--tx3)">Sin instructores con ese filtro</div>';
+  _instInvCnt();
+}
+function _instInvTodos(){_instInvLista().forEach(i=>{if(i.email&&!_instInvUsuario(i)&&!_instInv.res[i.id])_instInv.sel.add(i.id);});_instInvRender();}
+function _instInvCnt(){const n=_instInv.sel.size;const c=document.getElementById("inst-inv-cnt");if(c)c.textContent=n?`${n} seleccionado${n>1?"s":""}`:"Tildá a quién invitar";const b=document.getElementById("inst-inv-btn");if(b){b.disabled=!n;b.textContent=n?`Invitar (${n})`:"Invitar";}}
+async function _instInvEnviar(){
+  const ids=[..._instInv.sel];if(!ids.length)return;
+  if(!confirm(`Se va a mandar un mail de invitación a ${ids.length} instructor${ids.length>1?"es":""} para que creen su usuario del panel. ¿Seguir?`))return;
+  const b=document.getElementById("inst-inv-btn");
+  let ok=0;
+  for(let k=0;k<ids.length;k++){
+    const i=instructores.find(x=>x.id===ids[k]);if(!i)continue;
+    if(b)b.textContent=`Invitando ${k+1}/${ids.length}...`;
+    try{
+      const res=await fetch(`${SB}/functions/v1/invitar-usuario`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},
+        body:JSON.stringify({nombre:`${i.nombre||""} ${i.apellido||""}`.trim(),email:(i.email||"").trim().toLowerCase(),rol:"instructor"})});
+      const d=await res.json().catch(()=>({}));
+      if(!res.ok)throw new Error(d.error||("HTTP "+res.status));
+      _instInv.res[i.id]={ok:true,msg:d.email_sent?"Invitación enviada":"Creado (no salió el mail: copiá el link desde Usuarios)"};ok++;
+    }catch(e){_instInv.res[i.id]={ok:false,msg:e.message};}
+    _instInv.sel.delete(ids[k]);_instInvRender();
+  }
+  await loadUsuarios();_instInvRender();
+  toast(`✓ ${ok} de ${ids.length} invitado${ids.length>1?"s":""}`,ok===ids.length?"ok":"inf");
 }
 
 // ── Instructores en la plataforma e-learning (alta por API, sync-elearning → push_instructores) ──
@@ -13398,10 +13481,13 @@ async function notifyAssignees(tarea,tipo,mensaje,excludeId){
 }
 
 // ══ COLABORACIÓN DE CHATS ══
+async function loadUsuarios(){users=await sb("usuarios?select=*").catch(()=>users)||[];}
+// Especialidades del usuario si también es instructor (por email)
+function _usrEsp(u){const em=(u.email||"").trim().toLowerCase();const ins=em&&instructores.find(i=>(i.email||"").trim().toLowerCase()===em);return ins?_instEspNombres(ins.id):"";}
 async function invitarColaboradorChat(){
   if(!cursoIAChatId){toast("Guardá el chat antes de invitar","inf");return;}
   if(!users.length)await loadUsuarios();
-  const opts=users.filter(u=>u.id!==loggedUser?.id&&u.activo!==false);
+  const opts=users.filter(u=>u.id!==loggedUser?.id&&u.activo!==false).map(u=>({...u,_esp:_usrEsp(u)}));
   if(!opts.length){toast("No hay otros usuarios disponibles","inf");return;}
   document.getElementById("modal-invitar-chat")?.remove();
   const el=document.createElement("div");
@@ -13414,13 +13500,14 @@ async function invitarColaboradorChat(){
         <div>
           <div style="font-size:13px;font-weight:500">${esc(u.nombre)}</div>
           <div style="font-size:11px;color:var(--tx3)">${esc(u.email||u.rol||"")}</div>
+          ${u._esp?`<div style="font-size:11px;color:var(--pu)">${esc(u._esp)}</div>`:""}
         </div>
       </div>`).join("")||`<div style="padding:12px;font-size:12px;color:var(--tx3);text-align:center">Sin resultados</div>`;
   el.innerHTML=`<div style="background:var(--surf);border-radius:14px;padding:20px;min-width:320px;max-width:420px;box-shadow:0 8px 32px rgba(0,0,0,.28)">
     <div style="font-weight:600;font-size:14px;margin-bottom:12px">👥 Invitar colaborador — ${esc(cursoIAChatNombre)}</div>
-    <input id="invitar-search" placeholder="Buscar por nombre o email..." autocomplete="off"
+    <input id="invitar-search" placeholder="Buscar por nombre, email o especialidad..." autocomplete="off"
       style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--b);border-radius:8px;font-size:13px;background:var(--surf);color:var(--tx);margin-bottom:10px;outline:none"
-      oninput="(()=>{const q=this.value.toLowerCase();const fil=window._invitarOpts.filter(u=>u.nombre.toLowerCase().includes(q)||(u.email||'').toLowerCase().includes(q));document.getElementById('invitar-list').innerHTML=window._invitarBuildRows(fil)})()">
+      oninput="(()=>{const q=this.value.toLowerCase();const fil=window._invitarOpts.filter(u=>(u.nombre||'').toLowerCase().includes(q)||(u.email||'').toLowerCase().includes(q)||(u._esp||'').toLowerCase().includes(q));document.getElementById('invitar-list').innerHTML=window._invitarBuildRows(fil)})()">
     <div id="invitar-list" style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto">
       ${buildRows(opts)}
     </div>
