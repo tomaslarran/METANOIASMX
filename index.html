@@ -7511,7 +7511,7 @@ async function selectCurso(id){
         <div style="font-size:11px;color:var(--tx3);margin-top:3px">${curso.creado_por?`👤 Cargado por <strong style="color:var(--tx2)">${esc(curso.creado_por)}</strong>`:"👤 Sin registro de autor"}${curso.created_at?` · ${new Date(curso.created_at).toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit",year:"numeric"})}`:""}</div>
       </div>
       <div style="display:flex;gap:6px">
-        <button class="btn admin-only-el" onclick="offAbrir('${id}')" title="Exportar el curso a Word para editarlo sin conexión y volver a subirlo comparando los cambios">📴 Sin conexión</button>
+        ${(document.body.classList.contains("rol-comunicaciones")||document.body.classList.contains("rol-logistica"))?"":`<button class="btn" onclick="offAbrir('${id}')" title="Exportar el curso a Word para editarlo sin conexión y volver a subirlo comparando los cambios">📴 Sin conexión</button>`}
         <button class="btn" onclick="abrirChatIAParaCurso('${id}','${esc(curso.nombre||"").replace(/'/g,"\\'")}')" title="Chatear con el agente de IA sobre este curso — lo que generes queda guardado acá">🤖 Colaborar con IA</button>
         <div style="position:relative;display:inline-block" id="estado-dd-wrap-${id}" onclick="event.stopPropagation()">
           <button class="btn" onclick="event.stopPropagation();toggleEstadoDD('${id}')">Cambiar estado ▾</button>
@@ -32591,13 +32591,13 @@ const OFF_CAMPOS=[
   {g:"general",k:"nombre",l:"Nombre del curso",t:"txt",req:true},
   {g:"general",k:"tipo",l:"Tipo",t:"txt"},
   {g:"general",k:"modalidad",l:"Modalidad",t:"txt"},
-  {g:"general",k:"linea_negocio",l:"Línea de negocio (MSP / Convenio · Colmedsa · Comercial · EMC / Gratuito)",t:"enum"},
+  {g:"general",adm:true,k:"linea_negocio",l:"Línea de negocio (MSP / Convenio · Colmedsa · Comercial · EMC / Gratuito)",t:"enum"},
   {g:"general",k:"fecha_inicio",l:"Fecha de inicio (AAAA-MM-DD)",t:"date"},
   {g:"general",k:"fecha_fin",l:"Fecha de fin (AAAA-MM-DD)",t:"date"},
   {g:"general",k:"duracion_horas",l:"Duración (horas)",t:"num"},
   {g:"general",k:"cupos_max",l:"Cupos máximos",t:"int"},
-  {g:"general",k:"arancel",l:"Arancel ($)",t:"num"},
-  {g:"general",k:"descuento_colegio",l:"Descuento colegio (%)",t:"num"},
+  {g:"general",adm:true,k:"arancel",l:"Arancel ($)",t:"num"},
+  {g:"general",adm:true,k:"descuento_colegio",l:"Descuento colegio (%)",t:"num"},
   {g:"general",k:"respaldo_institucional",l:"Respaldo institucional",t:"txt"},
   {g:"general",k:"lugar_diploma",l:"Lugar del diploma",t:"txt"},
   {g:"general",k:"recurrencia",l:"Recurrencia",t:"txt"},
@@ -32606,6 +32606,9 @@ const OFF_CAMPOS=[
   {g:"textos",k:"descripcion_clases",l:"Descripción de las clases",t:"txt"},
   {g:"textos",k:"texto_participacion",l:"Texto de participación (diploma)",t:"txt"},
 ];
+// El instructor no exporta ni modifica datos de gestión (línea, arancel, descuento) ni el checklist
+function _offEsInst(){return document.body.classList.contains("rol-instructor");}
+function _offCampos(){return _offEsInst()?OFF_CAMPOS.filter(x=>!x.adm):OFF_CAMPOS;}
 const OFF_CLASES_COLS=[{k:"id",l:"ID (no modificar)",w:1500},{k:"orden",l:"Orden",w:800},{k:"nombre",l:"Clase / módulo",w:4200},{k:"fecha",l:"Fecha (AAAA-MM-DD)",w:1800},{k:"duracion_min",l:"Duración (min)",w:1600}];
 const OFF_TAREAS_COLS=[{k:"id",l:"ID (no modificar)",w:1500},{k:"etapa",l:"Etapa",w:1800},{k:"nombre",l:"Tarea",w:4800},{k:"hecha",l:"Hecha (Sí/No)",w:1800}];
 let _offCursoId=null,_offParsed=null,_offCambios=[];
@@ -32703,7 +32706,7 @@ function offConstruir(c,clases,tareas,sec,ahora=new Date()){
     [{t:"Exportado el",...OFF_CAB},iso],
     [{t:"Estado actual (solo lectura)",...OFF_CAB},c.estado||""],
   ]);
-  const campos=g=>OFF_CAMPOS.filter(x=>x.g===g);
+  const campos=g=>_offCampos().filter(x=>x.g===g);
   for(const g of ["general","textos"]){
     if(!sec[g])continue;
     body+=offP(OFF_TITULOS[g],{style:"Heading2"});
@@ -32812,7 +32815,7 @@ function offCambios(p,act){
   const snap=p.snap;
   const add=(c)=>cambios.push({aplicar:!c.error&&!c.conflicto&&c.accion!=="quitar",...c});
   // Campos del curso
-  OFF_CAMPOS.forEach(f=>{
+  _offCampos().forEach(f=>{
     if(!p.secciones.has(f.g)||!(snap.sec||[]).includes(f.g)||!(f.k in p.campos))return;
     const doc=offNorm(p.campos[f.k]),orig=offNorm(snap.campos[f.k]??""),ahora=offNorm(offStr(act.curso[f.k]));
     if(doc===orig||doc===ahora)return;
@@ -32859,7 +32862,7 @@ function offCambios(p,act){
     });
   };
   filasLista("clase",p.clases,snap.clases||[],act.clases,["orden","nombre","fecha","duracion_min"],{orden:"int",nombre:"txt",fecha:"date",duracion_min:"int"});
-  filasLista("tarea",p.tareas,snap.tareas||[],act.tareas,["etapa","nombre","hecha"],{etapa:"txt",nombre:"txt",hecha:"bool"});
+  if(!_offEsInst())filasLista("tarea",p.tareas,snap.tareas||[],act.tareas,["etapa","nombre","hecha"],{etapa:"txt",nombre:"txt",hecha:"bool"});
   return cambios;
 }
 
@@ -32873,6 +32876,7 @@ function offAbrir(id){
   const c=cursos.find(x=>x.id===id);
   document.getElementById("off-curso").textContent=c?.nombre||"";
   ["general","textos","clases","checklist"].forEach(k=>{const e=document.getElementById("off-sec-"+k);if(e)e.checked=true;});
+  const ck=document.getElementById("off-sec-checklist");if(ck){ck.checked=!_offEsInst();ck.parentElement.style.display=_offEsInst()?"none":"";}
   document.getElementById("off-file").value="";
   document.getElementById("off-imp-body").innerHTML="";
   document.getElementById("off-aplicar").style.display="none";
