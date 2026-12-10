@@ -45,8 +45,14 @@ Se pueden corregir datos puntuales con proponer_cambio → el usuario confirma �
 4. Después contale qué cambió y que se puede deshacer pidiéndolo.
 
 Qué se puede cambiar (lista cerrada, la herramienta rechaza el resto):
-- Datos generales: tareas, cursos (no su estado ni aprobaciones), alumnos, instructores, inscripciones (estado y notas), proveedores (no el CUIT), clientes, oportunidades, inventario (no el stock), rutinas, notas y vencimientos de facturas de compra, cobranzas y VEP. Se pueden dar de alta tareas, alumnos, instructores y oportunidades.
+- Datos generales: tareas, cursos (no su estado ni aprobaciones), alumnos, instructores, inscripciones (estado y notas), proveedores (no el CUIT), clientes, oportunidades, inventario (no el stock), rutinas, notas y vencimientos de facturas de compra, cobranzas y VEP. Se pueden dar de alta tareas, alumnos, instructores y oportunidades (y en el programa MSP, también cursos, inscripciones y asignaciones de instructores: ver abajo).
 - Correcciones contables puntuales: anular o reactivar un asiento (asientos_contables.anulado) y corregir su fecha o descripción; fecha, N° de operación u observaciones de un pago (comprobante_pagos) u orden de pago; marcar un movimiento del banco como conciliado o cambiar su categoría; fecha, concepto, categoría u observaciones de un movimiento de caja. Al corregir la fecha de un pago, corregí también la fecha de su asiento (asientos_contables con origen_id = id del pago u orden).
+
+Programa MSP (residencias del convenio con el Ministerio): ámbito = cursos con linea_negocio 'MSP / Convenio' y msp_circuito 'residentes', sus inscripciones y asignaciones de instructores, y los alumnos del programa (msp_tipo cargado y sin cursos fuera del programa).
+- Altas: cursos (nombre y msp_residencia obligatorios; la línea, el circuito, el arancel 0 y las fechas del período los pone el conector), alumnos (con msp_tipo y DNI; se rechaza un DNI que ya existe), inscripciones (alumno_dni o alumno_id + curso_nombre o curso_id) y curso_instructores (curso_nombre o curso_id + instructor_id, rol titular/asistente/invitado). En un mismo pedido se puede crear un alumno y su inscripción por DNI, o un curso y sus asignaciones por nombre. Se rechazan duplicados (DNI, nombre de curso, alumno ya inscripto, instructor ya asignado).
+- Cambios: en cursos del programa solo nombre, modalidad, fechas, carga horaria, cupos, instructor_nombre, descripción, público objetivo, residencia y hospital (nunca estado, aprobaciones, certificados ni arancel); en alumnos del programa también msp_tipo, msp_residencia, msp_anio, msp_hospital, msp_alta y msp_baja; inscripciones: estado y notas; asignaciones: rol.
+- Lotes de hasta 100 operaciones solo si todas son del programa; si no, hasta 20.
+- Nada de esto da de alta usuarios ni manda invitaciones: el envío a la plataforma e-learning lo hace el equipo desde el panel.
 
 Lo que NO se hace por acá (explicá el botón del panel):
 - Pagar una factura: Comprobantes o Cash Flow → Pendientes de pago → 💳 Pagar (directo) o 📄 Generar OP y después 💸 Pagar OP (si lleva retención de Ganancias).
@@ -65,6 +71,7 @@ const EDITABLE: Record<string, string[]> = {
   alumnos: ["nombre", "apellido", "dni", "cuit", "matricula", "especialidad", "email", "telefono", "institucion", "notas"],
   instructores: ["nombre", "apellido", "especialidad", "matricula", "email", "telefono", "institucion", "activo", "notas", "genero"],
   inscripciones: ["estado", "notas"],
+  curso_instructores: ["rol"], // solo en cursos del programa MSP
   proveedores: ["nombre", "tipo", "especialidad", "email", "telefono", "notas", "activo", "condicion_iva", "domicilio", "provincia", "cp", "revisado", "situacion_iibb", "iibb_cert_no_retencion_hasta", "cbu", "alias_cbu", "banco_cuenta", "titular_cuenta"],
   clientes: ["razon_social", "nombre_fantasia", "condicion_iva_id", "tipo_persona", "email", "email_cc", "telefono", "domicilio", "localidad", "provincia", "cp", "retiene_ganancias", "retiene_iva", "retiene_iibb", "retiene_suss", "notas", "activo"],
   clientes_sociedad: ["condicion_pago", "notas", "activo"],
@@ -87,13 +94,30 @@ const ALTA: Record<string, string[]> = { // tablas donde se puede crear una fila
   instructores: ["nombre"],
   oportunidades: ["idea_cruda"],
 };
+// ── Programa MSP (residencias del convenio con el Ministerio) — 10 Dic 2026 ──
+// Ámbito: cursos con linea_negocio 'MSP / Convenio' y msp_circuito 'residentes', sus inscripciones y asignaciones de
+// instructores, y los alumnos del programa (msp_tipo cargado y sin inscripciones en cursos fuera del programa).
+// Ahí se permiten altas de cursos, inscripciones y asignaciones, y lotes de hasta 100 operaciones. Solo campos de datos:
+// nunca estado del curso, aprobaciones, certificados, arancel ni nada contable. Nada de esto dispara la plataforma
+// e-learning (el envío a la plataforma sale solo de los botones del panel).
+const MSP_LINEA = "MSP / Convenio";
+const MAX_OPS = 20, MAX_OPS_MSP = 100;
+const MSP_CURSO_CAMPOS = ["nombre", "modalidad", "fecha_inicio", "fecha_fin", "duracion_horas", "cupos_max", "instructor_nombre", "descripcion", "publico_objetivo", "msp_residencia", "msp_hospital"];
+const MSP_ALUMNO_CAMPOS = ["msp_tipo", "msp_residencia", "msp_anio", "msp_hospital", "msp_alta", "msp_baja"];
+const MSP_ROLES_INSTRUCTOR = ["titular", "asistente", "invitado"];
+const ALTA_MSP: Record<string, string[]> = { // campos aceptados en altas del programa (las referencias se resuelven al confirmar)
+  cursos: [...MSP_CURSO_CAMPOS, "tipo", "estado"],
+  inscripciones: ["alumno_id", "alumno_dni", "curso_id", "curso_nombre", "estado", "fecha_inscripcion", "notas"],
+  curso_instructores: ["curso_id", "curso_nombre", "instructor_id", "rol"],
+};
+const soloDigitos = (v: unknown) => String(v ?? "").replace(/\D/g, "");
 const CONTABLES = new Set(["asientos_contables", "comprobante_pagos", "ordenes_pago", "banco_movimientos", "caja_movimientos"]);
 const CAMPO_FECHA: Record<string, string> = { asientos_contables: "fecha", comprobante_pagos: "fecha", ordenes_pago: "fecha_pago", banco_movimientos: "fecha", caja_movimientos: "fecha" };
 const ETIQUETAS = ["nombre", "apellido", "razon_social", "descripcion", "concepto", "numero", "proveedor", "idea_cruda", "tipo", "sociedad", "fecha", "fecha_pago", "importe", "monto", "total"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VENCE_MIN = 30; // una propuesta sin confirmar vence a los 30 minutos
 
-type Op = { tabla: string; id?: string; accion: "modificar" | "alta"; antes: Record<string, unknown>; despues: Record<string, unknown>; etiqueta?: string };
+type Op = { tabla: string; id?: string; accion: "modificar" | "alta"; antes: Record<string, unknown>; despues: Record<string, unknown>; etiqueta?: string; msp?: boolean };
 const norm = (v: unknown) => (v === undefined || v === null || v === "") ? null : (typeof v === "object" ? JSON.stringify(v) : String(v));
 const igual = (a: unknown, b: unknown) => norm(a) === norm(b);
 const fmt = (v: unknown) => v === null || v === undefined || v === "" ? "(vacío)" : (typeof v === "object" ? JSON.stringify(v) : String(v));
@@ -159,7 +183,7 @@ Deno.serve(async (req) => {
 
   // 3) Servidor MCP (uno nuevo por pedido: las funciones no guardan estado)
   const handler = createMcpHandler(() => {
-    const server = new McpServer({ name: "metanoia", version: "1.1.0" });
+    const server = new McpServer({ name: "metanoia", version: "1.2.0" });
 
     server.registerTool(
       "contexto_metanoia",
@@ -250,6 +274,54 @@ Deno.serve(async (req) => {
       return data?.estado === "cerrado";
     };
 
+    // ── Programa MSP: búsquedas de apoyo ──
+    type CursoMin = { id: string; nombre: string; linea_negocio: string | null; msp_circuito: string | null };
+    const esCursoMsp = (c: Partial<CursoMin> | null | undefined) => !!c && c.linea_negocio === MSP_LINEA && c.msp_circuito === "residentes";
+    const cursoPorId = async (id: string) =>
+      (await admin.from("cursos").select("id,nombre,linea_negocio,msp_circuito").eq("id", id).maybeSingle()).data as CursoMin | null;
+    const cursoPorNombre = async (nombre: string) =>
+      ((await admin.from("cursos").select("id,nombre,linea_negocio,msp_circuito").eq("nombre", nombre)).data || []) as CursoMin[];
+    const alumnosPorDni = async (dni: unknown) => { // compara solo dígitos (en la base hay DNI con puntos)
+      const d = soloDigitos(dni);
+      if (!d) return [] as { id: string }[];
+      const { filas } = await correrSQL(`select id from alumnos where regexp_replace(coalesce(dni,''),'\\D','','g') = '${d}'`);
+      return filas as { id: string }[];
+    };
+    const alumnoEsMsp = async (fila: Record<string, unknown>) => { // del programa y sin cursos fuera de él
+      if (!fila?.msp_tipo || !UUID.test(String(fila.id))) return false;
+      const { filas } = await correrSQL(`select count(*)::int as n from inscripciones i join cursos c on c.id = i.curso_id where i.alumno_id = '${fila.id}' and not (coalesce(c.linea_negocio,'') = '${MSP_LINEA}' and coalesce(c.msp_circuito,'') = 'residentes')`);
+      return !((filas[0] as { n: number })?.n > 0);
+    };
+    const existeInscripcion = async (alumnoId: string, cursoId: string) =>
+      ((await admin.from("inscripciones").select("id", { count: "exact", head: true }).eq("alumno_id", alumnoId).eq("curso_id", cursoId)).count || 0) > 0;
+    const existeAsignacion = async (instructorId: string, cursoId: string) =>
+      ((await admin.from("curso_instructores").select("id", { count: "exact", head: true }).eq("instructor_id", instructorId).eq("curso_id", cursoId)).count || 0) > 0;
+    const periodoMsp = async () =>
+      (await admin.from("msp_periodos").select("inicio,fin").order("inicio", { ascending: false }).limit(1).maybeSingle()).data as { inicio: string; fin: string } | null;
+    // Al confirmar: cambia curso_nombre / alumno_dni por los ids reales (ya existen las filas creadas antes en el mismo pedido)
+    // y vuelve a controlar duplicados por si alguien cargó lo mismo mientras tanto.
+    const prepararAlta = async (o: Op): Promise<Record<string, unknown>> => {
+      const d: Record<string, unknown> = { ...o.despues };
+      if ("curso_nombre" in d) {
+        const cs = await cursoPorNombre(String(d.curso_nombre));
+        if (cs.length !== 1) throw new Error(`curso «${d.curso_nombre}»: ${cs.length ? "hay más de uno con ese nombre" : "no existe"}`);
+        d.curso_id = cs[0].id; delete d.curso_nombre;
+      }
+      if ("alumno_dni" in d) {
+        const as = await alumnosPorDni(d.alumno_dni);
+        if (as.length !== 1) throw new Error(`alumno con DNI ${d.alumno_dni}: ${as.length ? "hay más de uno" : "no existe"}`);
+        d.alumno_id = as[0].id; delete d.alumno_dni;
+      }
+      if ((o.tabla === "inscripciones" || o.tabla === "curso_instructores") && !esCursoMsp(await cursoPorId(String(d.curso_id)))) {
+        throw new Error(`${o.tabla}: el curso ya no es del programa MSP`);
+      }
+      if (o.tabla === "cursos" && (await cursoPorNombre(String(d.nombre))).length) throw new Error(`ya existe un curso llamado «${d.nombre}»`);
+      if (o.tabla === "alumnos" && !(d.dni === undefined || d.dni === null || d.dni === "") && (await alumnosPorDni(d.dni)).length) throw new Error(`ya existe un alumno con DNI ${d.dni}`);
+      if (o.tabla === "inscripciones" && await existeInscripcion(String(d.alumno_id), String(d.curso_id))) throw new Error(`el alumno ${d.alumno_id} ya está inscripto en ese curso`);
+      if (o.tabla === "curso_instructores" && await existeAsignacion(String(d.instructor_id), String(d.curso_id))) throw new Error(`el instructor ${d.instructor_id} ya está asignado a ese curso`);
+      return d;
+    };
+
     const resumenOps = (ops: Op[]) => ops.map((o, i) => {
       const campos = Object.keys(o.despues);
       const det = o.accion === "alta"
@@ -261,7 +333,7 @@ Deno.serve(async (req) => {
     server.registerTool(
       "proponer_cambio",
       {
-        description: "Prepara un cambio de datos SIN aplicarlo: valida que esté permitido, lee los valores actuales y devuelve el antes → después y un cambio_id. Después tenés que mostrárselo al usuario y pedirle confirmación; solo con su OK llamás a confirmar_cambio. Admite varias operaciones juntas (se aplican todas o ninguna). Ver la lista de lo permitido en contexto_metanoia.",
+        description: "Prepara un cambio de datos SIN aplicarlo: valida que esté permitido, lee los valores actuales y devuelve el antes → después y un cambio_id. Después tenés que mostrárselo al usuario y pedirle confirmación; solo con su OK llamás a confirmar_cambio. Admite varias operaciones juntas, se aplican todas o ninguna (hasta 20; hasta 100 si todas son del programa MSP). Ver la lista de lo permitido en contexto_metanoia.",
         inputSchema: z.object({
           motivo: z.string().min(3).describe("Qué pidió el usuario y por qué, en sus palabras"),
           operaciones: z.array(z.object({
@@ -269,7 +341,7 @@ Deno.serve(async (req) => {
             accion: z.enum(["modificar", "alta"]).default("modificar"),
             id: z.string().optional().describe("id (uuid) de la fila a modificar; no va en altas"),
             campos: z.record(z.string(), z.unknown()).describe("Campos con su valor nuevo, ej. {\"fecha\":\"2026-10-15\"}"),
-          })).min(1).max(20),
+          })).min(1).max(MAX_OPS_MSP),
         }),
         annotations: { readOnlyHint: false, destructiveHint: false },
       },
@@ -277,34 +349,144 @@ Deno.serve(async (req) => {
         try {
           const ops: Op[] = [];
           const avisos: string[] = [];
+          // Lo que se va creando en este mismo pedido (para validar referencias y duplicados dentro del lote)
+          const lote = { cursos: new Set<string>(), dnis: new Set<string>(), inscripciones: new Set<string>(), asignaciones: new Set<string>() };
+          const vacio = (v: unknown) => v === undefined || v === null || String(v).trim() === "";
           for (const [i, o] of operaciones.entries()) {
             const n = `Operación ${i + 1}`;
-            const permitidos = EDITABLE[o.tabla];
-            if (!permitidos) return error(`${n}: la tabla "${o.tabla}" no se puede modificar por el conector. Explicale al usuario cómo hacerlo desde el panel.`);
-            const claves = Object.keys(o.campos || {});
+            const campos = o.campos || {};
+            const claves = Object.keys(campos);
             if (!claves.length) return error(`${n}: no indicaste ningún campo.`);
-            const prohibidos = claves.filter((k) => !permitidos.includes(k));
-            if (prohibidos.length) return error(`${n}: no se pueden cambiar ${prohibidos.join(", ")} en ${o.tabla}. Campos permitidos: ${permitidos.join(", ")}.`);
+            if (!EDITABLE[o.tabla] && !ALTA_MSP[o.tabla]) return error(`${n}: la tabla "${o.tabla}" no se puede modificar por el conector. Explicale al usuario cómo hacerlo desde el panel.`);
+            const fuera = (permitidos: string[]) => {
+              const p = claves.filter((k) => !permitidos.includes(k));
+              return p.length ? error(`${n}: no se pueden cargar ${p.join(", ")} en ${o.tabla}. Campos permitidos: ${permitidos.join(", ")}.`) : null;
+            };
 
             if (o.accion === "alta") {
+              // Altas del programa MSP: cursos, inscripciones y asignaciones de instructores
+              if (ALTA_MSP[o.tabla]) {
+                const e0 = fuera(ALTA_MSP[o.tabla]); if (e0) return e0;
+                const d: Record<string, unknown> = { ...campos };
+                // Referencia a un curso: por id o por nombre exacto; tiene que ser del programa (o crearse en este pedido)
+                const refCurso = async (): Promise<string | null> => {
+                  if (!vacio(d.curso_id) === !vacio(d.curso_nombre)) return `${n}: indicá el curso por curso_id o por curso_nombre (uno de los dos).`;
+                  if (!vacio(d.curso_id)) {
+                    if (!UUID.test(String(d.curso_id))) return `${n}: curso_id no es un id válido.`;
+                    const c = await cursoPorId(String(d.curso_id));
+                    if (!c) return `${n}: no existe el curso ${d.curso_id}.`;
+                    if (!esCursoMsp(c)) return `${n}: el curso «${c.nombre}» no es del programa MSP (residentes); eso se hace desde el panel.`;
+                    d._curso = c.nombre; return null;
+                  }
+                  const nom = String(d.curso_nombre).trim(); d.curso_nombre = nom;
+                  if (lote.cursos.has(nom)) { d._curso = nom; return null; }
+                  const cs = await cursoPorNombre(nom);
+                  if (cs.length !== 1) return `${n}: ${cs.length ? `hay ${cs.length} cursos llamados «${nom}»; usá curso_id` : `no existe el curso «${nom}» (ni se crea en este pedido)`}.`;
+                  if (!esCursoMsp(cs[0])) return `${n}: el curso «${nom}» no es del programa MSP (residentes); eso se hace desde el panel.`;
+                  d._cursoId = cs[0].id; d._curso = nom; return null;
+                };
+                if (o.tabla === "cursos") {
+                  if (vacio(d.nombre) || vacio(d.msp_residencia)) return error(`${n}: para crear un curso del programa hacen falta nombre y msp_residencia.`);
+                  const nom = String(d.nombre).trim(); d.nombre = nom;
+                  if (lote.cursos.has(nom) || (await cursoPorNombre(nom)).length) return error(`${n}: ya existe un curso llamado «${nom}». No se crea de nuevo.`);
+                  if (!vacio(d.estado) && !["En curso", "Borrador"].includes(String(d.estado))) return error(`${n}: un curso nuevo del programa se crea «En curso» o «Borrador».`);
+                  const per = await periodoMsp();
+                  Object.assign(d, {
+                    tipo: d.tipo ?? "Práctico", modalidad: d.modalidad ?? "Presencial", estado: d.estado ?? "En curso",
+                    fecha_inicio: d.fecha_inicio ?? per?.inicio ?? null, fecha_fin: d.fecha_fin ?? per?.fin ?? null,
+                    linea_negocio: MSP_LINEA, msp_circuito: "residentes", tiene_clases: true, arancel: 0,
+                    publicacion_aprobada: true, aprobado_para_publicar_por: usuario.nombre, aprobado_para_publicar_en: new Date().toISOString(), creado_por: usuario.nombre,
+                  });
+                  lote.cursos.add(nom);
+                } else if (o.tabla === "inscripciones") {
+                  const ec = await refCurso(); if (ec) return error(ec);
+                  if (!vacio(d.alumno_id) === !vacio(d.alumno_dni)) return error(`${n}: indicá el alumno por alumno_id o por alumno_dni (uno de los dos).`);
+                  let clave: string;
+                  if (!vacio(d.alumno_id)) {
+                    if (!UUID.test(String(d.alumno_id))) return error(`${n}: alumno_id no es un id válido.`);
+                    const { data: a } = await admin.from("alumnos").select("id").eq("id", String(d.alumno_id)).maybeSingle();
+                    if (!a) return error(`${n}: no existe el alumno ${d.alumno_id}.`);
+                    clave = String(d.alumno_id);
+                  } else {
+                    const dni = soloDigitos(d.alumno_dni); d.alumno_dni = dni;
+                    if (!lote.dnis.has(dni)) {
+                      const as = await alumnosPorDni(dni);
+                      if (as.length !== 1) return error(`${n}: ${as.length ? `hay ${as.length} alumnos con DNI ${dni}; usá alumno_id` : `no hay ningún alumno con DNI ${dni} (ni se da de alta en este pedido)`}.`);
+                      d._alumnoId = as[0].id;
+                    }
+                    clave = "dni:" + dni;
+                  }
+                  const par = `${clave}|${d._curso}`;
+                  if (lote.inscripciones.has(par)) return error(`${n}: esa inscripción está repetida en el pedido.`);
+                  const alId = (!vacio(d.alumno_id) ? d.alumno_id : d._alumnoId) as string | undefined;
+                  const cuId = (!vacio(d.curso_id) ? d.curso_id : d._cursoId) as string | undefined;
+                  if (alId && cuId && await existeInscripcion(alId, cuId)) return error(`${n}: ese alumno ya está inscripto en «${d._curso}».`);
+                  lote.inscripciones.add(par);
+                  d.estado = d.estado ?? "Inscripto"; d.fecha_inscripcion = d.fecha_inscripcion ?? new Date().toISOString().slice(0, 10); d.monto_pagado = 0;
+                } else { // curso_instructores
+                  const ec = await refCurso(); if (ec) return error(ec);
+                  if (vacio(d.instructor_id) || !UUID.test(String(d.instructor_id))) return error(`${n}: falta el instructor_id (uuid) del instructor. Buscalo en instructores.`);
+                  const { data: ins } = await admin.from("instructores").select("id").eq("id", String(d.instructor_id)).maybeSingle();
+                  if (!ins) return error(`${n}: no existe el instructor ${d.instructor_id}.`);
+                  d.rol = d.rol ?? "titular";
+                  if (!MSP_ROLES_INSTRUCTOR.includes(String(d.rol))) return error(`${n}: el rol tiene que ser ${MSP_ROLES_INSTRUCTOR.join(", ")}.`);
+                  const par = `${d.instructor_id}|${d._curso}`;
+                  if (lote.asignaciones.has(par)) return error(`${n}: esa asignación está repetida en el pedido.`);
+                  const cuId = (!vacio(d.curso_id) ? d.curso_id : d._cursoId) as string | undefined;
+                  if (cuId && await existeAsignacion(String(d.instructor_id), cuId)) return error(`${n}: ese instructor ya está asignado a «${d._curso}».`);
+                  lote.asignaciones.add(par);
+                }
+                delete d._curso; delete d._cursoId; delete d._alumnoId; // se vuelven a resolver al confirmar
+                ops.push({ tabla: o.tabla, accion: "alta", antes: {}, despues: d, msp: true });
+                continue;
+              }
               if (!ALTA[o.tabla]) return error(`${n}: no se pueden dar de alta filas en ${o.tabla} por el conector.`);
-              const faltan = ALTA[o.tabla].filter((k) => o.campos[k] === undefined || o.campos[k] === null || o.campos[k] === "");
+              const esAlumnoMsp = o.tabla === "alumnos" && !vacio(campos.msp_tipo);
+              const e1 = fuera(o.tabla === "alumnos" ? [...EDITABLE.alumnos, ...MSP_ALUMNO_CAMPOS] : EDITABLE[o.tabla]); if (e1) return e1;
+              const faltan = ALTA[o.tabla].filter((k) => vacio(campos[k]));
               if (faltan.length) return error(`${n}: para dar de alta en ${o.tabla} falta ${faltan.join(", ")}.`);
-              ops.push({ tabla: o.tabla, accion: "alta", antes: {}, despues: o.campos });
+              const d: Record<string, unknown> = { ...campos };
+              if (o.tabla === "alumnos") {
+                if (esAlumnoMsp && vacio(d.dni)) return error(`${n}: un alumno del programa MSP se da de alta con DNI.`);
+                if (!vacio(d.dni)) {
+                  const dni = soloDigitos(d.dni); d.dni = dni;
+                  if (lote.dnis.has(dni) || (await alumnosPorDni(dni)).length) return error(`${n}: ya existe un alumno con DNI ${dni}. No se da de alta de nuevo.`);
+                  lote.dnis.add(dni);
+                }
+              }
+              ops.push({ tabla: o.tabla, accion: "alta", antes: {}, despues: d, msp: esAlumnoMsp });
               continue;
             }
 
             if (!o.id || !UUID.test(o.id)) return error(`${n}: falta el id (uuid) de la fila a modificar. Buscalo con consultar.`);
+            if (!EDITABLE[o.tabla]) return error(`${n}: en ${o.tabla} solo se pueden dar de alta filas por el conector.`);
             const { data: fila, error: eF } = await admin.from(o.tabla).select("*").eq("id", o.id).maybeSingle();
             if (eF) return error(`${n}: ${eF.message}`);
             if (!fila) return error(`${n}: no existe una fila de ${o.tabla} con id ${o.id}.`);
+            // Qué campos se pueden tocar depende de si la fila es del programa MSP
+            let permitidos = EDITABLE[o.tabla];
+            let msp = false;
+            if (o.tabla === "cursos" && esCursoMsp(fila)) { permitidos = MSP_CURSO_CAMPOS; msp = true; }
+            else if (o.tabla === "alumnos" && await alumnoEsMsp(fila)) { permitidos = [...EDITABLE.alumnos, ...MSP_ALUMNO_CAMPOS]; msp = true; }
+            else if (o.tabla === "inscripciones" || o.tabla === "curso_instructores") {
+              msp = esCursoMsp(await cursoPorId(String(fila.curso_id)));
+              if (o.tabla === "curso_instructores" && !msp) return error(`${n}: las asignaciones de instructores solo se cambian por el conector en cursos del programa MSP.`);
+            }
+            const e2 = fuera(permitidos); if (e2) return e2;
+            if (o.tabla === "alumnos" && "dni" in campos && !vacio(campos.dni)) {
+              const otros = (await alumnosPorDni(campos.dni)).filter((a) => a.id !== fila.id);
+              if (otros.length) return error(`${n}: ya hay otro alumno con DNI ${soloDigitos(campos.dni)}.`);
+            }
+            if (o.tabla === "cursos" && "nombre" in campos && (await cursoPorNombre(String(campos.nombre).trim())).some((c) => c.id !== fila.id)) {
+              return error(`${n}: ya hay otro curso llamado «${campos.nombre}».`);
+            }
             const antes: Record<string, unknown> = {};
             const despues: Record<string, unknown> = {};
             for (const k of claves) {
-              if (!igual(fila[k], o.campos[k])) { antes[k] = fila[k] ?? null; despues[k] = o.campos[k]; }
+              if (!igual(fila[k], campos[k])) { antes[k] = fila[k] ?? null; despues[k] = campos[k]; }
             }
             if (!Object.keys(despues).length) { avisos.push(`${n}: ${etiquetaDe(o.tabla, fila)} ya tiene esos valores; se omite.`); continue; }
-            ops.push({ tabla: o.tabla, id: o.id, accion: "modificar", antes, despues, etiqueta: etiquetaDe(o.tabla, fila) });
+            ops.push({ tabla: o.tabla, id: o.id, accion: "modificar", antes, despues, etiqueta: etiquetaDe(o.tabla, fila), msp });
 
             if (CONTABLES.has(o.tabla)) {
               const cf = CAMPO_FECHA[o.tabla];
@@ -324,6 +506,9 @@ Deno.serve(async (req) => {
             }
           }
           if (!ops.length) return texto(`No hay nada que cambiar.\n${avisos.join("\n")}`);
+          if (operaciones.length > MAX_OPS && ops.some((o) => !o.msp)) {
+            return error(`Un pedido de más de ${MAX_OPS} operaciones solo se acepta si todas son del programa MSP (residentes). Partilo en pedidos de hasta ${MAX_OPS}.`);
+          }
 
           const { data: cambio, error: eC } = await admin.from("asistente_cambios")
             .insert({ canal: "conector", usuario_id: usuario.id, usuario_email: user.email, motivo, operaciones: ops })
@@ -375,10 +560,11 @@ Deno.serve(async (req) => {
         try {
           for (const o of ops) {
             if (o.accion === "alta") {
-              const { data, error: e } = await admin.from(o.tabla).insert(o.despues).select("*").single();
+              const fila = await prepararAlta(o);
+              const { data, error: e } = await admin.from(o.tabla).insert(fila).select("*").single();
               if (e) throw new Error(`${o.tabla}: ${e.message}`);
               o.id = data.id;
-              o.despues = Object.fromEntries(Object.keys(o.despues).map((k) => [k, data[k]]));
+              o.despues = Object.fromEntries(Object.keys(fila).map((k) => [k, data[k]]));
             } else {
               const { data, error: e } = await admin.from(o.tabla).update(o.despues).eq("id", o.id!).select(Object.keys(o.despues).join(",")).single();
               if (e) throw new Error(`${o.etiqueta || o.tabla}: ${e.message}`);
