@@ -15692,8 +15692,8 @@ async function confirmarExtracto(){
     try{
       const path=`${sociedad}/${parsed.periodo.desde}_${parsed.periodo.hasta}_${Date.now()}.pdf`;
       const up=await _subirStorage("extractos-bancarios",path,file,"application/pdf");
-      if(up.ok)archivoPath=path;else toast("⚠️ No se pudo guardar el PDF original (los datos sí se importan)","err");
-    }catch(_){toast("⚠️ No se pudo guardar el PDF original (los datos sí se importan)","err");}
+      if(up.ok)archivoPath=path;else toast("⚠️ No se pudo guardar el PDF original ("+(up.error||"sin detalle")+"). Los datos sí se importan; subilo después desde 🗂 Resúmenes → 📎 Subir PDF","err");
+    }catch(e){toast("⚠️ No se pudo guardar el PDF original ("+String(e.message||e)+"). Subilo después desde 🗂 Resúmenes → 📎 Subir PDF","err");}
 
     // 2) registro del extracto
     const ars=parsed.movs.filter(m=>m.moneda==="ARS");
@@ -15819,7 +15819,7 @@ async function renderResumenesGuardados(){
         <td style="${td}">${e.asiento_id?`<span style="color:var(--gr)">✓ ${_extM(e.resumen?.gastos_bancarios||0)}</span>`:`<span style="color:var(--am)">sin asiento</span>`}</td>
         <td style="${td}">
           <button class="btn sm" onclick="imprimirListaControl('${e.id}')" title="Lista de gastos bancarios e impuestos para tildar contra el extracto impreso">🖨 Lista de control</button>
-          ${e.archivo_path?`<button class="btn sm" onclick="abrirPdfResumen('${e.archivo_path}')">📄 PDF</button>`:`<span style="color:var(--tx4);font-size:11px">sin PDF</span>`}
+          ${e.archivo_path?`<button class="btn sm" onclick="abrirPdfResumen('${e.archivo_path}')">📄 PDF</button>`:`<label class="btn sm sec" style="cursor:pointer;color:var(--am);border-color:var(--am)" title="Este extracto quedó sin el PDF original: subilo acá">📎 Subir PDF<input type="file" accept="application/pdf" style="display:none" onchange="extAdjuntarPdf('${e.id}','${e.sociedad}','${e.periodo_desde}','${e.periodo_hasta}',this)"></label>`}
           <button class="btn sm sec" style="color:var(--re);border-color:var(--re)" onclick="anularExtracto('${e.id}')" title="Anular importación">🗑</button>
         </td></tr>`).join("")+`<tr style="font-weight:700;background:var(--surf2)"><td style="${td};text-align:left" colspan="4">Total del ejercicio</td>
           <td style="${td}">${_extM(tot.gb)}</td><td style="${td}">${_extM(tot.imp)}</td><td style="${td}">${_extM(tot.sir)}</td><td style="${td}">${_extM(tot.iva)}</td><td style="${td}">${_extM(tot.bruto)}</td><td style="${td}"></td></tr>`
@@ -15836,6 +15836,25 @@ async function renderResumenesGuardados(){
     </table></div>`;
 }
 
+async function extAdjuntarPdf(id,soc,desde,hasta,inp){
+  const file=inp.files&&inp.files[0];inp.value="";if(!file)return;
+  if(!/pdf$/i.test(file.type)&&!/\.pdf$/i.test(file.name)){toast("Tiene que ser el PDF del extracto","err");return;}
+  try{
+    // control liviano: que el PDF sea de esa sociedad y período (CUIT y fechas en el texto)
+    try{
+      await _extCargarPdfJs();
+      const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
+      const pg=await pdf.getPage(1),tc=await pg.getTextContent(),txt=tc.items.map(i=>i.str).join(" ").replace(/[-\s]/g,"");
+      const fis=await getFiscalSociedad(soc).catch(()=>null),cuit=String(fis?.cuit||"").replace(/\D/g,"");
+      if(cuit&&!txt.includes(cuit)&&!confirm("El PDF no parece ser de "+soc+" (no encuentro su CUIT en la primera página). ¿Adjuntarlo igual?"))return;
+    }catch(_){}
+    const path=`${soc}/${desde}_${hasta}_${Date.now()}.pdf`;
+    const up=await _subirStorage("extractos-bancarios",path,file,"application/pdf");
+    if(!up.ok){toast("No se pudo subir el PDF: "+(up.error||"sin detalle"),"err");return;}
+    await sb(`extractos_bancarios?id=eq.${id}`,{method:"PATCH",body:JSON.stringify({archivo_path:path,nombre_archivo:file.name})});
+    toast("✓ PDF adjuntado al extracto","ok");renderResumenesGuardados();
+  }catch(e){toast("Error: "+String(e.message||e).slice(0,140),"err");}
+}
 async function abrirPdfResumen(path){
   try{
     const r=await fetch(`${SB}/storage/v1/object/sign/extractos-bancarios/${path}`,{method:"POST",headers:{"Authorization":`Bearer ${authToken||KEY}`,"apikey":KEY,"Content-Type":"application/json"},body:JSON.stringify({expiresIn:300})});
