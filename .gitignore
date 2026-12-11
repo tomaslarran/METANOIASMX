@@ -1,0 +1,38 @@
+# Credenciales y secrets — NUNCA subir
+.env
+*.key
+*.pem
+*.p12
+arca_certs/
+
+# Dependencias
+node_modules/
+
+# Archivos temporales y de trabajo
+diploma_temp*
+diploma_unpacked/
+diploma_claude/output/
+*.zip
+lovable/
+*.tmp
+
+# PDFs y archivos de trabajo que no son del proyecto
+resumen_auren.html
+mapa_gestion_empresarial.html
+presentacion_comunicaciones.js
+slide-*.jpg
+undefinedOP_*.pdf
+8f764878-*.pdf
+"Actualizacion de archivos/"
+"metanoia archivos compartidos/"
+"UsersadminOneDriveMetanoiaicons/"
+
+# Backups de datos (sensibles)
+backups/*.json
+
+# Otros
+.DS_Store
+Thumbs.db
+deno.lock
+agents/agent_ids.env
+remitos_firmados/
