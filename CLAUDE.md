@@ -2603,3 +2603,11 @@ Los commits `6314e63` (botón ✉️ Reenviar comprobante de pago + aviso claro 
 - `_buPendientes` ahora amortiza los bienes con fecha de baja hasta ese mes (antes un bien marcado «De baja» a mano no se amortizaba nada).
 - **SQL: `sql_baja_bienes_uso.sql`** (cuentas 1.1.05.006, 4.3/4.3.01/4.3.01.001, 5.5/5.5.01/5.5.01.001 en SUDES y POINTERS).
 - **Camioneta de POINTERS** (Vehículos, alta 11/2024, origen $33.986.411,63, 60 meses, cuota $566.440,19): accidente con destrucción total. Dar de baja **antes** de calcular la amortización general; con baja en noviembre, neto contable $17.559.646,03. Cuando el seguro pague: Debe Banco / Haber 1.1.05.006. A confirmar con María: cuota entera del mes de la baja, y el tratamiento impositivo (reemplazo de bienes de uso).
+
+### 🚚 Remitos (11 Dic 2026, v191)
+- **Inventario → 🚚 Remitos:** constancia de **entrega**, **préstamo** (con devolución prevista) o **recepción** de equipos e insumos, numerada por sociedad `R-0001-00000001`. Documento interno «X — no válido como factura» (no es un remito R con CAI de ARCA; si hiciera falta uno fiscal para traslado, se pide aparte).
+- Ítems vinculados al inventario (buscador) o libres; cantidad, N° de serie/lote y estado. Contraparte con sugerencias de clientes y proveedores (completa CUIT y domicilio).
+- **Stock:** entrega y préstamo descuentan, recepción suma; en una recepción los ítems libres con «Alta en stock» se crean en el inventario. **↩ Devolución** de un préstamo vuelve a sumar; **✕ Anular** revierte. Avisa si no alcanza el stock. Casilla para emitir sin mover stock.
+- PDF con logo, datos fiscales, tabla de ítems y firmas (entregó / recibió: firma, aclaración, DNI, fecha). Listado con filtros, buscador (también por N° de serie) y aviso de préstamos sin devolver o vencidos.
+- **SQL: `sql_remitos.sql`** (tablas `remitos` y `remito_items`, cerradas para los roles instructor y ministerio).
+- Dato visto al armar el primero: en inventario, el código 1941 figura como «SURGICEL SNOW» pero es Surgicel Nu-Knit 1in x 3.5in, y el 1946 figura «SURGICEL UN-KNIT» (es Nu-Knit 6in x 9in).

@@ -1733,9 +1733,11 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
 <!-- ══ INVENTARIO ══ -->
 <div id="pg-inventario" style="display:none">
   <div class="pg-header">
-    <div><div class="pg-title">Inventario</div><div class="pg-title-sub">Insumos y materiales para simulación</div></div>
-    <button class="btn pri" onclick="openM('modal-inventario')">+ Agregar ítem</button>
+    <div><div class="pg-title">Inventario</div><div class="pg-title-sub">Insumos y materiales para simulación · remitos de entrega, recepción y préstamo</div></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" id="inv-tab-stock" onclick="invVista('stock')" style="font-weight:700">📦 Stock</button><button class="btn sec" id="inv-tab-remitos" onclick="invVista('remitos')">🚚 Remitos</button><button class="btn pri" id="inv-btn-add" onclick="openM('modal-inventario')">+ Agregar ítem</button><button class="btn pri" id="inv-btn-rem" style="display:none" onclick="remAbrirNuevo()">+ Nuevo remito</button></div>
   </div>
+  <div id="remitos-container" style="display:none"></div>
+  <div id="inv-stock-wrap">
   <div class="stats-row" style="margin-bottom:16px">
     <div class="stat-card"><div class="stat-n" id="invST">0</div><div class="stat-l">Total ítems</div></div>
     <div class="stat-card"><div class="stat-n" id="invSD">0</div><div class="stat-l">Stock disponible</div></div>
@@ -1757,6 +1759,7 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
     <button class="btn sm" onclick="invClearFilters()">Limpiar</button>
   </div>
   <div id="inventario-container"><div class="loading"><div class="loader"></div><div class="lt">Cargando inventario...</div></div></div>
+  </div>
 </div>
 
 <!-- ══ PLANES PLATAFORMA ══ -->
@@ -23224,6 +23227,235 @@ async function loadInventario(){
   }catch(e){
     if(cont)cont.innerHTML='<div class="empty"><div class="ei">📦</div>No se pudo cargar el inventario.<br><small style="color:var(--tx3)">Verificá que la tabla &quot;inventario&quot; exista en Supabase.</small></div>';
   }
+}
+
+
+// ══ REMITOS (Inventario → 🚚 Remitos) ══
+let _remitos=[],_remF={soc:"",tipo:"",estado:"",q:""},_remItems=[],_remContrapartes=null;
+const REM_TIPOS={entrega:["Entrega","Entregamos a","#2563EB"],recepcion:["Recepción","Recibimos de","#059669"],prestamo:["Préstamo","Entregamos en préstamo a","#D97706"]};
+function invVista(v){
+  const st=v==="stock";
+  document.getElementById("inv-stock-wrap").style.display=st?"":"none";
+  document.getElementById("remitos-container").style.display=st?"none":"";
+  document.getElementById("inv-btn-add").style.display=st?"":"none";
+  document.getElementById("inv-btn-rem").style.display=st?"none":"";
+  document.getElementById("inv-tab-stock").style.fontWeight=st?"700":"400";
+  document.getElementById("inv-tab-remitos").style.fontWeight=st?"400":"700";
+  if(!st)loadRemitos();
+}
+async function loadRemitos(){
+  const c=document.getElementById("remitos-container");if(!c)return;
+  c.innerHTML='<div class="loading"><div class="loader"></div><div class="lt">Cargando remitos...</div></div>';
+  try{_remitos=await sb("remitos?select=*,remito_items(*)&order=created_at.desc");}
+  catch(e){c.innerHTML='<div class="empty"><div class="ei">🚚</div>Todavía no están las tablas de remitos.<br><small style="color:var(--tx3)">Correr <b>sql_remitos.sql</b> en Supabase.</small></div>';return;}
+  renderRemitos();
+}
+function _remPendDev(r){return r.tipo==="prestamo"&&r.estado==="emitido";}
+function renderRemitos(){
+  const c=document.getElementById("remitos-container");if(!c)return;
+  const sel=(o,v)=>o.map(([a,t])=>`<option value="${a}"${a===v?" selected":""}>${t}</option>`).join("");
+  let list=_remitos.filter(r=>(!_remF.soc||r.sociedad===_remF.soc)&&(!_remF.tipo||r.tipo===_remF.tipo)&&(!_remF.estado||(_remF.estado==="prestado"?_remPendDev(r):r.estado===_remF.estado)));
+  if(_remF.q){const Q=_remF.q.toLowerCase();list=list.filter(r=>[r.numero,r.contraparte_nombre,r.contraparte_cuit,r.motivo,...(r.remito_items||[]).map(i=>i.descripcion+" "+(i.serie||"")+" "+(i.codigo||""))].join(" ").toLowerCase().includes(Q));}
+  const prest=_remitos.filter(_remPendDev),venc=prest.filter(r=>r.fecha_devolucion_prevista&&r.fecha_devolucion_prevista<today());
+  c.innerHTML=`
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+      <select class="mini-sel" onchange="_remF.soc=this.value;renderRemitos()">${sel([["","Ambas sociedades"],["SUDES","SUDES"],["POINTERS","POINTERS"]],_remF.soc)}</select>
+      <select class="mini-sel" onchange="_remF.tipo=this.value;renderRemitos()">${sel([["","Todos los tipos"],["entrega","Entregas"],["recepcion","Recepciones"],["prestamo","Préstamos"]],_remF.tipo)}</select>
+      <select class="mini-sel" onchange="_remF.estado=this.value;renderRemitos()">${sel([["","Todos los estados"],["emitido","Emitidos"],["prestado","Prestado, sin devolver"],["devuelto","Devueltos"],["anulado","Anulados"]],_remF.estado)}</select>
+      <input class="search" style="flex:1;min-width:200px" placeholder="Buscar por número, contraparte, ítem o N° de serie…" value="${esc(_remF.q)}" oninput="_remF.q=this.value;renderRemitos();setTimeout(()=>{const i=document.querySelector('#remitos-container input.search');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}},0)">
+    </div>
+    ${prest.length?`<div style="background:rgba(217,119,6,.08);border:1px solid rgba(217,119,6,.3);border-radius:8px;padding:8px 12px;font-size:12px;margin-bottom:12px">🔁 ${prest.length} préstamo${prest.length!==1?"s":""} sin devolver${venc.length?` · <b style="color:var(--re)">${venc.length} con la devolución vencida</b>`:""}</div>`:""}
+    ${list.length?`<div class="table-wrap"><table class="dtable"><thead><tr><th>Número</th><th>Fecha</th><th>Tipo</th><th>Sociedad</th><th>Contraparte</th><th>Ítems</th><th>Estado</th><th></th></tr></thead><tbody>${list.map(r=>{
+      const t=REM_TIPOS[r.tipo]||[r.tipo,"","#666"],its=(r.remito_items||[]).sort((a,b)=>(a.orden||0)-(b.orden||0)),cant=its.reduce((a,i)=>a+Number(i.cantidad||0),0);
+      const vencida=_remPendDev(r)&&r.fecha_devolucion_prevista&&r.fecha_devolucion_prevista<today();
+      const est=r.estado==="anulado"?'<span style="color:var(--tx3)">Anulado</span>':r.estado==="devuelto"?`<span style="color:var(--gr)">Devuelto ${r.devuelto_en?fmt(r.devuelto_en):""}</span>`:_remPendDev(r)?`<span style="color:${vencida?"var(--re)":"#D97706"}">Prestado${r.fecha_devolucion_prevista?" · vuelve "+fmt(r.fecha_devolucion_prevista):""}</span>`:'<span style="color:var(--gr)">Emitido</span>';
+      return`<tr style="${r.estado==="anulado"?"opacity:.5":""}"><td style="font-family:monospace;font-size:11px">${esc(r.numero)}</td><td>${fmt(r.fecha)}</td>
+        <td><span class="badge" style="background:${t[2]}1A;color:${t[2]};font-size:10px">${t[0]}</span></td><td>${esc(r.sociedad)}</td>
+        <td><div style="font-weight:500">${esc(r.contraparte_nombre)}</div>${r.contraparte_cuit?`<div style="font-size:11px;color:var(--tx3)">CUIT ${esc(r.contraparte_cuit)}</div>`:""}</td>
+        <td style="font-size:11px;color:var(--tx2);max-width:300px">${cant} u. · ${its.slice(0,3).map(i=>esc(i.descripcion)).join("; ")}${its.length>3?" …":""}</td>
+        <td style="font-size:12px">${est}</td>
+        <td style="white-space:nowrap"><button class="btn sm" title="PDF" onclick="remDescargarPDF('${r.id}')">📄</button>${_remPendDev(r)?` <button class="btn sm" title="Registrar devolución" onclick="remDevolucion('${r.id}')">↩ Devolución</button>`:""}${r.estado==="emitido"?` <button class="btn sm danger" title="Anular" onclick="remAnular('${r.id}')">✕</button>`:""}</td></tr>`;}).join("")}</tbody></table></div>`
+    :`<div class="empty"><div class="ei">🚚</div>${_remitos.length?"Sin resultados con esos filtros.":"Todavía no hay remitos. Usá <b>+ Nuevo remito</b>."}</div>`}`;
+}
+async function _remCargarContrapartes(){
+  if(_remContrapartes)return _remContrapartes;
+  const [cl,pr]=await Promise.all([sb("clientes?select=cuit,razon_social,domicilio,localidad&activo=eq.true").catch(()=>[]),sb("proveedores?select=cuit,nombre,domicilio&activo=eq.true").catch(()=>[])]);
+  const m=new Map();
+  cl.forEach(c=>c.razon_social&&m.set(c.razon_social,{nombre:c.razon_social,cuit:c.cuit||"",domicilio:[c.domicilio,c.localidad].filter(Boolean).join(", ")}));
+  pr.forEach(p=>p.nombre&&!m.has(p.nombre)&&m.set(p.nombre,{nombre:p.nombre,cuit:p.cuit||"",domicilio:p.domicilio||""}));
+  _remContrapartes=[...m.values()].sort((a,b)=>a.nombre.localeCompare(b.nombre));return _remContrapartes;
+}
+function _remInvLabel(i){return `${i.codigo?i.codigo+" — ":""}${i.nombre} (stock ${i.stock_disponible||0})`;}
+async function remAbrirNuevo(){
+  if(!inventario||!inventario.length){try{inventario=await sb("inventario?select=*&order=fabricante,nombre");}catch(_){inventario=[];}}
+  const cps=await _remCargarContrapartes();
+  _remItems=[{inventario_id:null,codigo:"",descripcion:"",cantidad:1,serie:"",estado_item:"",alta:true}];
+  const ov=_buOv("modal-remito",`
+    <div style="font-size:15px;font-weight:700;margin-bottom:12px">🚚 Nuevo remito</div>
+    <datalist id="rem-dl-cp">${cps.map(c=>`<option value="${esc(c.nombre)}">`).join("")}</datalist>
+    <datalist id="rem-dl-inv">${inventario.map(i=>`<option value="${esc(_remInvLabel(i))}">`).join("")}</datalist>
+    <div class="form-grid-2">
+      <div class="fg"><label class="fl">Sociedad *</label><select class="fi sel" id="rem-soc"><option>SUDES</option><option>POINTERS</option></select></div>
+      <div class="fg"><label class="fl">Tipo *</label><select class="fi sel" id="rem-tipo" onchange="remCambiaTipo()"><option value="entrega">Entrega (sale de nuestro stock)</option><option value="prestamo">Préstamo (sale y tiene que volver)</option><option value="recepcion">Recepción (entra a nuestro stock)</option></select></div>
+      <div class="fg"><label class="fl">Fecha *</label><input class="fi" type="date" id="rem-fecha" value="${today()}"></div>
+      <div class="fg" id="rem-dev-wrap" style="display:none"><label class="fl">Devolución prevista</label><input class="fi" type="date" id="rem-dev"></div>
+      <div class="fg form-full"><label class="fl" id="rem-cp-lab">Entregamos a *</label><input class="fi" id="rem-cp" list="rem-dl-cp" placeholder="Cliente, proveedor, institución o persona" oninput="remCpElegida()"></div>
+      <div class="fg"><label class="fl">CUIT / DNI</label><input class="fi" id="rem-cuit"></div>
+      <div class="fg"><label class="fl">Domicilio</label><input class="fi" id="rem-dom"></div>
+      <div class="fg"><label class="fl">Lugar de entrega</label><input class="fi" id="rem-lugar" placeholder="Ej: España 1440, Salta"></div>
+      <div class="fg"><label class="fl">Transporte / quién lo lleva</label><input class="fi" id="rem-transp"></div>
+      <div class="fg form-full"><label class="fl">Motivo</label><input class="fi" id="rem-motivo" placeholder="Ej: devolución de material en préstamo, uso en curso de laparoscopía…"></div>
+    </div>
+    <div style="font-size:12px;font-weight:700;color:var(--tx2);margin:12px 0 6px">Ítems</div>
+    <div id="rem-items"></div>
+    <button class="btn sm" onclick="_remItems.push({inventario_id:null,codigo:'',descripcion:'',cantidad:1,serie:'',estado_item:'',alta:true});remRenderItems()">＋ Agregar ítem</button>
+    <div class="fg" style="margin-top:10px"><label class="fl">Observaciones</label><textarea class="fta" id="rem-obs" style="min-height:44px"></textarea></div>
+    <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin:8px 0"><input type="checkbox" id="rem-stock" checked> Actualizar el stock del inventario con este remito</label>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px"><button class="btn" onclick="document.getElementById('modal-remito').remove()">Cancelar</button><button class="btn pri" id="rem-go" onclick="remGuardar()">Emitir remito y bajar PDF</button></div>`);
+  ov.firstElementChild.style.maxWidth="880px";
+  remCambiaTipo();
+}
+function remCpElegida(){
+  const v=document.getElementById("rem-cp").value,c=(_remContrapartes||[]).find(x=>x.nombre===v);
+  if(c){const cu=document.getElementById("rem-cuit"),d=document.getElementById("rem-dom");if(!cu.value)cu.value=c.cuit;if(!d.value)d.value=c.domicilio;}
+}
+function remCambiaTipo(){
+  const t=document.getElementById("rem-tipo").value;
+  document.getElementById("rem-cp-lab").textContent=REM_TIPOS[t][1]+" *";
+  document.getElementById("rem-dev-wrap").style.display=t==="prestamo"?"":"none";
+  remRenderItems();
+}
+function remRenderItems(){
+  const box=document.getElementById("rem-items");if(!box)return;const rec=document.getElementById("rem-tipo").value==="recepcion";
+  box.innerHTML=`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:var(--tx3);text-align:left"><th style="padding:3px">Del inventario (opcional)</th><th style="padding:3px">Descripción *</th><th style="padding:3px;width:60px">Cant.</th><th style="padding:3px">N° serie / lote</th><th style="padding:3px">Estado</th>${rec?'<th style="padding:3px">Alta en stock</th>':""}<th></th></tr></thead><tbody>${_remItems.map((it,i)=>{
+    const inv=it.inventario_id?inventario.find(x=>x.id===it.inventario_id):null;
+    return`<tr><td style="padding:2px"><input class="fi" style="min-width:170px" list="rem-dl-inv" value="${inv?esc(_remInvLabel(inv)):""}" placeholder="Buscar…" onchange="remItemInv(${i},this.value)"></td>
+      <td style="padding:2px"><input class="fi" style="min-width:200px" value="${esc(it.descripcion)}" oninput="_remItems[${i}].descripcion=this.value"></td>
+      <td style="padding:2px"><input class="fi" type="number" min="1" step="1" value="${it.cantidad}" oninput="_remItems[${i}].cantidad=Number(this.value)"></td>
+      <td style="padding:2px"><input class="fi" value="${esc(it.serie)}" oninput="_remItems[${i}].serie=this.value"></td>
+      <td style="padding:2px"><input class="fi" value="${esc(it.estado_item)}" placeholder="Ej: usado, funciona" oninput="_remItems[${i}].estado_item=this.value"></td>
+      ${rec?`<td style="padding:2px;text-align:center">${it.inventario_id?'<span style="font-size:11px;color:var(--tx3)">suma stock</span>':`<input type="checkbox" ${it.alta?"checked":""} onchange="_remItems[${i}].alta=this.checked" title="Crear el ítem en el inventario">`}</td>`:""}
+      <td style="padding:2px"><button class="btn sm" onclick="_remItems.splice(${i},1);if(!_remItems.length)_remItems.push({inventario_id:null,codigo:'',descripcion:'',cantidad:1,serie:'',estado_item:'',alta:true});remRenderItems()">✕</button></td></tr>`;}).join("")}</tbody></table></div>`;
+}
+function remItemInv(i,v){
+  const inv=inventario.find(x=>_remInvLabel(x)===v),it=_remItems[i];
+  if(!v){it.inventario_id=null;remRenderItems();return;}
+  if(!inv){toast("Elegí un ítem de la lista o dejalo vacío para cargar uno libre","err");return;}
+  it.inventario_id=inv.id;it.codigo=inv.codigo||"";it.descripcion=inv.nombre;if(!it.serie&&inv.partida)it.serie=inv.partida;remRenderItems();
+}
+async function _remSiguienteNumero(soc){
+  const r=await sb(`remitos?select=numero&sociedad=eq.${soc}&order=numero.desc&limit=1`).catch(()=>[]);
+  const ult=r[0]?Number(String(r[0].numero).split("-").pop())||0:0;
+  return "R-0001-"+String(ult+1).padStart(8,"0");
+}
+async function _remAjustarStock(items,signo){
+  for(const it of items){
+    if(!it.inventario_id)continue;
+    const [inv]=await sb(`inventario?select=id,stock_actual,stock_disponible&id=eq.${it.inventario_id}`).catch(()=>[]);if(!inv)continue;
+    const d=signo*Number(it.cantidad||0);
+    await sb(`inventario?id=eq.${inv.id}`,{method:"PATCH",body:JSON.stringify({stock_actual:Math.max(0,(inv.stock_actual||0)+d),stock_disponible:Math.max(0,(inv.stock_disponible||0)+d),updated_at:new Date().toISOString()})});
+  }
+}
+async function remGuardar(){
+  const v=id=>document.getElementById(id).value.trim();
+  const tipo=v("rem-tipo"),soc=v("rem-soc"),mueve=document.getElementById("rem-stock").checked;
+  const items=_remItems.filter(i=>i.descripcion.trim()||i.inventario_id).map((i,k)=>({...i,descripcion:i.descripcion.trim(),cantidad:Number(i.cantidad)||0,orden:k}));
+  if(!v("rem-cp")){toast("Indicá a quién se entrega o de quién se recibe","err");return;}
+  if(!items.length){toast("Cargá al menos un ítem","err");return;}
+  if(items.some(i=>!i.descripcion||!(i.cantidad>0)||!Number.isInteger(i.cantidad))){toast("Cada ítem necesita descripción y una cantidad entera mayor a 0","err");return;}
+  if(mueve&&tipo!=="recepcion"){
+    const falta=[];const porInv={};items.filter(i=>i.inventario_id).forEach(i=>porInv[i.inventario_id]=(porInv[i.inventario_id]||0)+i.cantidad);
+    Object.entries(porInv).forEach(([id,c])=>{const inv=inventario.find(x=>x.id===id);if(inv&&c>(inv.stock_disponible||0))falta.push(`${inv.nombre}: pide ${c}, hay ${inv.stock_disponible||0}`);});
+    if(falta.length&&!confirm("No alcanza el stock disponible:\n\n"+falta.join("\n")+"\n\n¿Emitir igual? (el stock queda en 0)"))return;
+  }
+  const btn=document.getElementById("rem-go");btn.disabled=true;btn.textContent="Emitiendo…";
+  let rem=null;
+  try{
+    const body={sociedad:soc,tipo,fecha:v("rem-fecha"),contraparte_nombre:v("rem-cp"),contraparte_cuit:v("rem-cuit")||null,contraparte_domicilio:v("rem-dom")||null,lugar_entrega:v("rem-lugar")||null,transportista:v("rem-transp")||null,motivo:v("rem-motivo")||null,observaciones:v("rem-obs")||null,mueve_stock:mueve,fecha_devolucion_prevista:tipo==="prestamo"&&v("rem-dev")?v("rem-dev"):null,creado_por:loggedUser?.nombre||null};
+    for(let intento=0;intento<3&&!rem;intento++){
+      body.numero=await _remSiguienteNumero(soc);
+      try{[rem]=await sb("remitos",{method:"POST",body:JSON.stringify(body)});}catch(e){if(!/duplicate|23505|unique/i.test(String(e.message||e))||intento===2)throw e;}
+    }
+    // Recepción: los ítems libres con "alta" se crean en el inventario
+    if(mueve&&tipo==="recepcion"){
+      for(const it of items.filter(i=>!i.inventario_id&&i.alta)){
+        const [n]=await sb("inventario",{method:"POST",body:JSON.stringify({nombre:it.descripcion,codigo:it.codigo||null,categoria:"Otro",partida:it.serie||null,stock_actual:it.cantidad,stock_reservado:0,stock_disponible:it.cantidad,observaciones:`Ingresó por remito ${rem.numero} de ${body.contraparte_nombre}${it.estado_item?" — "+it.estado_item:""}`})});
+        it.inventario_id=n.id;it._creado=true;
+      }
+    }
+    await sb("remito_items",{method:"POST",body:JSON.stringify(items.map(i=>({remito_id:rem.id,orden:i.orden,inventario_id:i.inventario_id||null,codigo:i.codigo||null,descripcion:i.descripcion,cantidad:i.cantidad,serie:i.serie||null,estado_item:i.estado_item||null})))});
+    if(mueve)await _remAjustarStock(items.filter(i=>!i._creado),tipo==="recepcion"?1:-1);
+    rem.remito_items=items;
+    document.getElementById("modal-remito")?.remove();
+    toast(`✓ Remito ${rem.numero} emitido`,"ok");
+    try{const doc=await remGenerarPDF(rem);doc.save(`Remito_${rem.sociedad}_${rem.numero}.pdf`);}catch(e){toast("Remito guardado, pero no se pudo generar el PDF: "+String(e.message||e).slice(0,80),"err");}
+    await loadRemitos();try{inventario=await sb("inventario?select=*&order=fabricante,nombre");renderInventario();}catch(_){}
+  }catch(e){
+    if(rem&&rem.id)await sb(`remitos?id=eq.${rem.id}`,{method:"DELETE"}).catch(()=>{});
+    toast("Error al emitir: "+String(e.message||e).slice(0,140),"err");btn.disabled=false;btn.textContent="Reintentar";
+  }
+}
+async function remAnular(id){
+  const r=_remitos.find(x=>x.id===id);if(!r)return;
+  if(!confirm(`¿Anular el remito ${r.numero}?${r.mueve_stock?"\n\nSe revierte el movimiento de stock.":""}`))return;
+  try{
+    if(r.mueve_stock)await _remAjustarStock(r.remito_items||[],r.tipo==="recepcion"?-1:1);
+    await sb(`remitos?id=eq.${id}`,{method:"PATCH",body:JSON.stringify({estado:"anulado"})});
+    toast("Remito anulado","ok");await loadRemitos();try{inventario=await sb("inventario?select=*&order=fabricante,nombre");}catch(_){}
+  }catch(e){toast("Error: "+String(e.message||e).slice(0,120),"err");}
+}
+async function remDevolucion(id){
+  const r=_remitos.find(x=>x.id===id);if(!r)return;
+  const f=prompt(`¿En qué fecha volvió lo prestado a ${r.contraparte_nombre}? (AAAA-MM-DD)`,today());if(!f)return;
+  if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(f)){toast("Fecha inválida: usá AAAA-MM-DD","err");return;}
+  try{
+    if(r.mueve_stock)await _remAjustarStock(r.remito_items||[],1);
+    await sb(`remitos?id=eq.${id}`,{method:"PATCH",body:JSON.stringify({estado:"devuelto",devuelto_en:f})});
+    toast("✓ Devolución registrada","ok");await loadRemitos();try{inventario=await sb("inventario?select=*&order=fabricante,nombre");}catch(_){}
+  }catch(e){toast("Error: "+String(e.message||e).slice(0,120),"err");}
+}
+async function remDescargarPDF(id){
+  const r=_remitos.find(x=>x.id===id);if(!r)return;
+  try{const doc=await remGenerarPDF(r);doc.save(`Remito_${r.sociedad}_${r.numero}.pdf`);}catch(e){toast("No se pudo generar el PDF: "+String(e.message||e).slice(0,100),"err");}
+}
+async function remGenerarPDF(r){
+  if(!window.jspdf)throw new Error("no se cargó el generador de PDF");
+  const {jsPDF}=window.jspdf,doc=new jsPDF({orientation:"portrait",unit:"mm",format:"a4"});
+  const fiscal=(await getFiscalSociedad(r.sociedad))||{};let logo=null;try{logo=await getLogoDataUrl(r.sociedad);}catch(_){}
+  const L=12,R=198,F=d=>d?d.split("-").reverse().join("/"):"";
+  if(r.estado==="anulado"){doc.setTextColor(248,200,200);doc.setFont("helvetica","bold");doc.setFontSize(60);doc.text("ANULADO",105,150,{align:"center",angle:30});doc.setTextColor(0);}
+  doc.setDrawColor(60);doc.setLineWidth(.4);doc.rect(L,10,R-L,40);doc.line(105,10,105,50);doc.setFillColor(255,255,255);doc.rect(97,10,16,16,"FD");
+  doc.setFont("helvetica","bold");doc.setFontSize(26);doc.text("X",105,22,{align:"center"});doc.setFontSize(4.5);doc.text("NO VÁLIDO",105,23.7,{align:"center"});doc.text("COMO FACTURA",105,25.6,{align:"center"});
+  if(logo){try{const p=doc.getImageProperties(logo),h=14,w=h*(p.width/p.height);doc.addImage(logo,"PNG",L+3,13,Math.min(w,34),h);}catch(_){}}
+  doc.setFont("helvetica","bold");doc.setFontSize(12);doc.text(fiscal.razon_social||r.sociedad,L+3,logo?33:20,{maxWidth:80});
+  doc.setFont("helvetica","normal");doc.setFontSize(8.5);doc.text(`Domicilio: ${fiscal.domicilio||"—"}`,L+3,logo?38:28,{maxWidth:80});doc.text(`Condición frente al IVA: ${fiscal.condicion_iva||"Responsable Inscripto"}`,L+3,logo?43:33,{maxWidth:80});
+  doc.setFont("helvetica","bold");doc.setFontSize(17);doc.text("REMITO",118,20);doc.setFontSize(10);doc.text(`Nº ${r.numero}`,118,28);
+  doc.setFont("helvetica","normal");doc.setFontSize(9);doc.text(`Fecha: ${F(r.fecha)}`,118,35);doc.text(`CUIT: ${fiscal.cuit||"—"}`,118,41);
+  doc.setFont("helvetica","bold");doc.text((REM_TIPOS[r.tipo]||[""])[0].toUpperCase(),118,47);
+  const filas=[[(REM_TIPOS[r.tipo]||["","Destinatario"])[1]+":",r.contraparte_nombre],["CUIT / DNI:",r.contraparte_cuit],["Domicilio:",r.contraparte_domicilio],["Lugar de entrega:",r.lugar_entrega],["Transporte:",r.transportista],["Motivo:",r.motivo],r.tipo==="prestamo"&&r.fecha_devolucion_prevista?["Devolución prevista:",F(r.fecha_devolucion_prevista)]:null].filter(x=>x&&x[1]);
+  let y=53;doc.rect(L,y,R-L,filas.length*6+4);y+=6;doc.setFontSize(9);
+  filas.forEach(([a,b])=>{doc.setFont("helvetica","bold");doc.text(a,L+3,y);doc.setFont("helvetica","normal");doc.text(String(b),L+50,y,{maxWidth:R-L-53});y+=6;});
+  y+=4;
+  const cols=[["Cant.",16],["Código",30],["Descripción",78],["N° serie / lote",32],["Estado",30]];
+  doc.setFillColor(235,235,240);doc.rect(L,y,R-L,7,"F");doc.setFont("helvetica","bold");doc.setFontSize(8.5);let x=L+2;cols.forEach(([c,w])=>{doc.text(c,x,y+5);x+=w;});y+=9;
+  doc.setFont("helvetica","normal");
+  const its=(r.remito_items||[]).slice().sort((a,b)=>(a.orden||0)-(b.orden||0));let tot=0;
+  its.forEach(it=>{
+    const desc=doc.splitTextToSize(String(it.descripcion||""),cols[2][1]-3),ser=doc.splitTextToSize(String(it.serie||""),cols[3][1]-3),est=doc.splitTextToSize(String(it.estado_item||""),cols[4][1]-3);
+    const h=Math.max(desc.length,ser.length,est.length,1)*4+2;
+    if(y+h>250){doc.addPage();y=20;}
+    x=L+2;const vals=[String(it.cantidad),doc.splitTextToSize(String(it.codigo||""),cols[1][1]-3),desc,ser,est];
+    vals.forEach((v,k)=>{doc.text(v,x,y+3);x+=cols[k][1];});
+    y+=h;doc.setDrawColor(215);doc.line(L,y,R,y);tot+=Number(it.cantidad||0);
+  });
+  doc.setFont("helvetica","bold");doc.text(`Total de unidades: ${tot}`,R-2,y+6,{align:"right"});y+=12;
+  if(r.observaciones){doc.setFont("helvetica","italic");doc.setFontSize(8.5);const o=doc.splitTextToSize("Observaciones: "+r.observaciones,R-L);doc.text(o,L,y);y+=o.length*4+4;}
+  if(y>238){doc.addPage();y=20;}
+  const fy=Math.max(y+8,238);doc.setDrawColor(120);doc.setFont("helvetica","normal");doc.setFontSize(8.5);
+  const firma=(x0,tit)=>{doc.setFont("helvetica","bold");doc.text(tit,x0,fy);doc.setFont("helvetica","normal");["Firma","Aclaración","DNI","Fecha"].forEach((t,k)=>{doc.line(x0+20,fy+8+k*8,x0+86,fy+8+k*8);doc.text(t+":",x0,fy+8+k*8);});};
+  firma(L,r.tipo==="recepcion"?"Entregó":"Entregó ("+r.sociedad+")");firma(108,r.tipo==="recepcion"?"Recibió ("+r.sociedad+")":"Recibió conforme");
+  doc.setFontSize(7.5);doc.setTextColor(110);doc.text("Documento interno de entrega/recepción de bienes. No válido como factura.",L,290);doc.setTextColor(0);
+  return doc;
 }
 
 function invOnSearch(v){invSearch=v;renderInventario()}
