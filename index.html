@@ -34935,7 +34935,7 @@ function _buCalc(b,A=_bienesAm){
 // Meses que faltan calcular hasta el período indicado (no repite los ya calculados)
 function _buPendientes(hasta,soc,B=_bienes,A=_bienesAm){
   const out=[];
-  B.filter(b=>b.estado!=="baja"&&b.amort_desde&&(!soc||b.sociedad===soc)).forEach(b=>{
+  B.filter(b=>(b.estado!=="baja"||b.fecha_baja)&&b.amort_desde&&(!soc||b.sociedad===soc)).forEach(b=>{
     const c=_buCalc(b,A),hechos=new Set(c.reg.map(a=>a.periodo));
     let acum=c.acum;const fin=c.hasta,bajaMes=b.fecha_baja?_buMesDe(b.fecha_baja):null;
     for(let p=b.amort_desde;p<=hasta;p=_buSumaMes(p,1)){
@@ -34985,7 +34985,7 @@ function renderBienesUso(){
           <td style="padding:6px;text-align:right">${fmtNum(c.cuota,true)}</td>
           <td style="padding:6px;text-align:right">${fmtNum(c.acum,true)}</td>
           <td style="padding:6px;text-align:right;font-weight:600">${fmtNum(c.neto,true)}</td>
-          <td style="padding:6px;white-space:nowrap"><button class="btn sm" title="Editar" onclick="buAbrirForm('${b.id}')">✎</button></td></tr>`;}).join("")}</tbody></table></div>`
+          <td style="padding:6px;white-space:nowrap"><button class="btn sm" title="Editar" onclick="buAbrirForm('${b.id}')">✎</button>${!baja&&b.amort_desde?` <button class="btn sm" title="Dar de baja (siniestro, venta o desuso)" onclick="buAbrirBaja('${b.id}')">⛔ Baja</button>`:""}</td></tr>`;}).join("")}</tbody></table></div>`
     :`<div class="empty"><div class="ei">🏗️</div>No hay bienes de uso con esos filtros.</div>`}`;
 }
 function _buOv(id,html){
@@ -35059,6 +35059,76 @@ async function buMarcarRecibido(id){
   catch(e){toast("Error: "+String(e.message||e).slice(0,100),"err");}
 }
 // ── Cálculo de la amortización del mes (con vista previa) ──
+// ── Baja de un bien (siniestro / venta / desuso): amortiza hasta el mes de la baja y saca el bien de los libros ──
+function buAbrirBaja(id){
+  const b=_bienes.find(x=>x.id===id);if(!b)return;
+  _buOv("modal-bu-baja",`
+    <div style="font-size:14px;font-weight:700;margin-bottom:4px">⛔ Dar de baja — ${esc(b.descripcion)}</div>
+    <div style="font-size:12px;color:var(--tx3);margin-bottom:12px">Primero se amortiza hasta el mes de la baja (inclusive). Después se saca el bien: Debe amortización acumulada + indemnización o precio a cobrar / Haber valor de origen; la diferencia va a resultado (5.5.01.001 pérdida o 4.3.01.001 ganancia).</div>
+    <div class="form-grid-2">
+      <div class="fg"><label class="fl">Motivo</label><select class="fi sel" id="bub-motivo" onchange="buBajaPrevia('${b.id}')"><option value="siniestro">Siniestro — destrucción total</option><option value="venta">Venta</option><option value="desuso">Desuso / descarte</option></select></div>
+      <div class="fg"><label class="fl">Fecha del siniestro / baja</label><input class="fi" id="bub-fecha" type="date" value="${today()}" oninput="buBajaPrevia('${b.id}')"></div>
+      <div class="fg"><label class="fl" id="bub-mlab">Indemnización reconocida por el seguro</label><input class="fi" id="bub-monto" type="number" step="0.01" value="0" oninput="buBajaPrevia('${b.id}')"></div>
+      <div class="fg"><label class="fl">Detalle (aseguradora, N° de siniestro, comprador…)</label><input class="fi" id="bub-det"></div>
+    </div>
+    <div id="bub-prev" style="margin:10px 0"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" onclick="document.getElementById('modal-bu-baja').remove()">Cancelar</button><button class="btn pri" id="bub-go" onclick="buConfirmarBaja('${b.id}')">Dar de baja</button></div>`);
+  buBajaPrevia(id);
+}
+function _buBajaCalc(b){
+  const motivo=document.getElementById("bub-motivo").value,fecha=document.getElementById("bub-fecha").value,monto=_buR2(parseFloat(document.getElementById("bub-monto").value)||0);
+  const mes=fecha?_buMesDe(fecha):null;
+  const pend=mes?_buPendientes(mes,b.sociedad,[{...b,fecha_baja:fecha}]):[];
+  const c=_buCalc(b),acum=_buR2(c.acum+pend.reduce((s,x)=>s+x.monto,0)),origen=_buR2(Number(b.valor_origen)||0),neto=_buR2(origen-acum),res=_buR2(monto-neto);
+  return{motivo,fecha,mes,monto,pend,acum,origen,neto,res};
+}
+function buBajaPrevia(id){
+  const b=_bienes.find(x=>x.id===id),box=document.getElementById("bub-prev");if(!b||!box)return;
+  const k=_buBajaCalc(b);
+  document.getElementById("bub-mlab").textContent=k.motivo==="venta"?"Precio de venta (sin IVA)":k.motivo==="siniestro"?"Indemnización reconocida por el seguro":"Valor recuperado (si hay)";
+  if(!k.fecha){box.innerHTML="";return;}
+  const r=(t,v,st="")=>`<tr><td style="padding:3px 6px">${t}</td><td style="padding:3px 6px;text-align:right;${st}">${fmtNum(v,true)}</td></tr>`;
+  box.innerHTML=`<table style="width:100%;font-size:12px;border-collapse:collapse">
+    ${k.pend.length?`<tr><td colspan="2" style="padding:3px 6px;color:#D97706">Antes se asientan ${k.pend.length} cuota${k.pend.length!==1?"s":""} de amortización pendiente${k.pend.length!==1?"s":""} (${_buFmtMes(k.pend[0].periodo)} a ${_buFmtMes(k.pend[k.pend.length-1].periodo)}) por ${fmtNum(_buR2(k.pend.reduce((s,x)=>s+x.monto,0)),true)}</td></tr>`:""}
+    ${r("Valor de origen",k.origen)}${r("Amortización acumulada al "+fmt(k.fecha),k.acum)}${r("Valor neto contable",k.neto,"font-weight:600")}
+    ${r(k.motivo==="venta"?"Precio de venta":"Indemnización / recupero",k.monto)}
+    ${r(k.res<0?"Pérdida (5.5.01.001)":"Ganancia (4.3.01.001)",Math.abs(k.res),"font-weight:700;color:"+(k.res<0?"var(--rd)":"var(--gr)"))}
+  </table>${k.motivo==="siniestro"&&!k.monto?'<div style="font-size:11px;color:var(--tx3);margin-top:6px">Sin indemnización cargada se registra todo el valor neto como pérdida. Cuando el seguro pague, el cobro va como ingreso (o cargá ahora el importe reconocido y queda en 1.1.05.006 a cobrar).</div>':""}`;
+}
+async function buConfirmarBaja(id){
+  const b=_bienes.find(x=>x.id===id);if(!b)return;
+  const k=_buBajaCalc(b);
+  if(!k.fecha){toast("Indicá la fecha de la baja","err");return;}
+  if(k.mes<b.amort_desde){toast("La fecha de baja es anterior al inicio de la amortización","err");return;}
+  const despues=_buCalc(b).reg.filter(r=>r.periodo>k.mes);
+  if(despues.length){toast("Ya hay amortización asentada después de la baja ("+despues.map(r=>_buFmtMes(r.periodo)).join(", ")+"): anulá esos asientos antes de dar de baja","err");return;}
+  if(!confirm(`Dar de baja «${b.descripcion}» al ${fmt(k.fecha)}?\n\nSe generan ${k.pend.length?k.pend.length+" asiento(s) de amortización y ":""}un asiento de baja con ${k.res<0?"pérdida":"ganancia"} de ${fmtNum(Math.abs(k.res),true)}.`))return;
+  const btn=document.getElementById("bub-go");if(btn){btn.disabled=true;btn.textContent="Asentando…";}
+  try{
+    // 1) amortización hasta el mes de la baja
+    for(const x of k.pend){
+      const a=await generarAsiento({fecha:_buFinMes(x.periodo)>k.fecha?k.fecha:_buFinMes(x.periodo),sociedad:b.sociedad,tipo:"ajuste",origen:"amortizacion_bienes",origen_id:null,descripcion:`Amortización de ${b.descripcion} — ${_buFmtMes(x.periodo)} (${b.sociedad})`,
+        lineas:[{codigo:"5.2.09.001",debe:x.monto,desc:"Amortización de bienes de uso "+_buFmtMes(x.periodo)},{codigo:b.cuenta_amort_acum,haber:x.monto,desc:"Amortización acumulada"}]});
+      if(!a||a._faltantes)throw new Error("No se pudo asentar la amortización de "+_buFmtMes(x.periodo)+(a&&a._faltantes?": faltan cuentas "+a._faltantes.join(", "):""));
+      await sb("bienes_uso_amortizaciones",{method:"POST",body:JSON.stringify([{bien_id:b.id,periodo:x.periodo,monto:x.monto,asiento_id:a.id}])});
+    }
+    // 2) asiento de baja
+    const motivoTxt={siniestro:"siniestro (destrucción total)",venta:"venta",desuso:"desuso"}[k.motivo];
+    const lineas=[{codigo:b.cuenta_amort_acum,debe:k.acum,desc:"Amortización acumulada del bien"}];
+    if(k.monto>0)lineas.push({codigo:k.motivo==="venta"?"1.1.02.002":"1.1.05.006",debe:k.monto,desc:k.motivo==="venta"?"Precio de venta a cobrar":"Indemnización de seguros a cobrar"});
+    if(k.res<0)lineas.push({codigo:"5.5.01.001",debe:-k.res,desc:"Pérdida por baja — "+motivoTxt});
+    if(k.res>0)lineas.push({codigo:"4.3.01.001",haber:k.res,desc:"Ganancia por baja — "+motivoTxt});
+    lineas.push({codigo:b.cuenta_activo,haber:k.origen,desc:"Baja del valor de origen"});
+    const det=document.getElementById("bub-det").value.trim();
+    const args={fecha:k.fecha,sociedad:b.sociedad,tipo:"ajuste",origen:"baja_bien_uso",origen_id:b.id,descripcion:`Baja por ${motivoTxt}: ${b.descripcion}${det?" — "+det:""}`,lineas:lineas.filter(l=>(l.debe||l.haber)>0)};
+    let a=await generarAsiento(args);
+    if(a&&a._faltantes){planCuentas=await sb("plan_cuentas?select=*&order=codigo").catch(()=>planCuentas);a=await generarAsiento(args);}
+    if(!a||a._faltantes)throw new Error(a&&a._faltantes?"Faltan las cuentas "+a._faltantes.join(", ")+" (correr sql_baja_bienes_uso.sql)":"El asiento de baja no balancea");
+    const nota=`Baja ${fmt(k.fecha)} por ${motivoTxt}${det?" — "+det:""}. Neto contable ${fmtNum(k.neto,true)}, ${k.motivo==="venta"?"precio":"indemnización"} ${fmtNum(k.monto,true)}, resultado ${fmtNum(k.res,true)}.`;
+    await sb(`bienes_uso?id=eq.${b.id}`,{method:"PATCH",body:JSON.stringify({estado:"baja",fecha_baja:k.fecha,notas:((b.notas?b.notas+"\n":"")+nota),updated_at:new Date().toISOString()})});
+    document.getElementById("modal-bu-baja")?.remove();toast("✓ Bien dado de baja y asentado","ok");await loadBienesUso();
+  }catch(e){toast("Error: "+String(e.message||e).slice(0,160),"err");if(btn){btn.disabled=false;btn.textContent="Reintentar";}await loadBienesUso();}
+}
 function buAbrirCalculo(){
   const hoy=today(),mesAnt=_buSumaMes(_buMesDe(hoy),-1);
   _buOv("modal-bu-calc",`

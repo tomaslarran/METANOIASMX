@@ -2596,3 +2596,10 @@ Los commits `6314e63` (botón ✉️ Reenviar comprobante de pago + aviso claro 
 
 ### 🔎 Alumnos: filtros por residencia e institución (11 Dic 2026, v189)
 - En la barra de Alumnos, dos desplegables: **residencia** (`alumnos.msp_residencia`) e **institución** (`alumnos.institucion`, agrupada sin espacios de más), cada opción con su cantidad y «Sin dato» al final. Se combinan con el buscador (que ahora también busca por DNI) y muestran «N de M». La tarjeta del alumno muestra la residencia y el año.
+
+### ⛔ Baja de bienes de uso por siniestro, venta o desuso (11 Dic 2026, v190)
+- **Bienes de uso → ⛔ Baja** (en cada bien que ya amortiza): motivo (siniestro — destrucción total / venta / desuso), fecha, indemnización reconocida por el seguro o precio de venta, detalle. Vista previa con valor de origen, amortización acumulada a la fecha, valor neto y resultado.
+- Al confirmar: (1) asienta la amortización que falte **hasta el mes de la baja inclusive** (cuota entera del mes); (2) asiento `ajuste`, origen `baja_bien_uso` (origen_id = bien): Debe amortización acumulada + **1.1.05.006 Indemnización de seguros a cobrar** (o 1.1.02.002 si es venta) / Haber valor de origen; la diferencia a **5.5.01.001 Pérdida por siniestro y baja de bienes de uso** o **4.3.01.001 Resultado por baja de bienes de uso (ganancia)**; (3) el bien queda `estado='baja'` con la fecha y una nota. Si ya hay amortización asentada después de la fecha de baja, no deja (hay que anular esos asientos).
+- `_buPendientes` ahora amortiza los bienes con fecha de baja hasta ese mes (antes un bien marcado «De baja» a mano no se amortizaba nada).
+- **SQL: `sql_baja_bienes_uso.sql`** (cuentas 1.1.05.006, 4.3/4.3.01/4.3.01.001, 5.5/5.5.01/5.5.01.001 en SUDES y POINTERS).
+- **Camioneta de POINTERS** (Vehículos, alta 11/2024, origen $33.986.411,63, 60 meses, cuota $566.440,19): accidente con destrucción total. Dar de baja **antes** de calcular la amortización general; con baja en noviembre, neto contable $17.559.646,03. Cuando el seguro pague: Debe Banco / Haber 1.1.05.006. A confirmar con María: cuota entera del mes de la baja, y el tratamiento impositivo (reemplazo de bienes de uso).
