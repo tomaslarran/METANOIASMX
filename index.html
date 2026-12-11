@@ -35339,7 +35339,7 @@ async function buConfirmarBaja(id){
   try{
     // 1) amortización hasta el mes de la baja
     for(const x of k.pend){
-      const a=await generarAsiento({fecha:_buFinMes(x.periodo)>k.fecha?k.fecha:_buFinMes(x.periodo),sociedad:b.sociedad,tipo:"ajuste",origen:"amortizacion_bienes",origen_id:null,descripcion:`Amortización de ${b.descripcion} — ${_buFmtMes(x.periodo)} (${b.sociedad})`,
+      const a=await generarAsiento({fecha:_buFinMes(x.periodo)>k.fecha?k.fecha:_buFinMes(x.periodo),sociedad:b.sociedad,tipo:"ajuste",origen:"amortizacion_bienes",origen_id:b.id,descripcion:`Amortización de ${b.descripcion} — ${_buFmtMes(x.periodo)} (${b.sociedad})`,
         lineas:[{codigo:"5.2.09.001",debe:x.monto,desc:"Amortización de bienes de uso "+_buFmtMes(x.periodo)},{codigo:b.cuenta_amort_acum,haber:x.monto,desc:"Amortización acumulada"}]});
       if(!a||a._faltantes)throw new Error("No se pudo asentar la amortización de "+_buFmtMes(x.periodo)+(a&&a._faltantes?": faltan cuentas "+a._faltantes.join(", "):""));
       await sb("bienes_uso_amortizaciones",{method:"POST",body:JSON.stringify([{bien_id:b.id,periodo:x.periodo,monto:x.monto,asiento_id:a.id}])});
@@ -35397,7 +35397,7 @@ async function buGenerarAmortizacion(){
       const[soc,per]=k.split("|"),it=por[k],total=_buR2(it.reduce((s,x)=>s+x.monto,0));
       const ctas={};it.forEach(x=>{ctas[x.bien.cuenta_amort_acum]=_buR2((ctas[x.bien.cuenta_amort_acum]||0)+x.monto);});
       const lineas=[{codigo:"5.2.09.001",debe:total,desc:"Amortización de bienes de uso "+_buFmtMes(per)},...Object.entries(ctas).map(([c,m])=>({codigo:c,haber:m,desc:"Amortización acumulada"}))];
-      const a=await generarAsiento({fecha:_buFinMes(per),sociedad:soc,tipo:"ajuste",origen:"amortizacion_bienes",origen_id:null,descripcion:`Amortización de bienes de uso — ${_buFmtMes(per)} (${soc})`,lineas});
+      const a=await generarAsiento({fecha:_buFinMes(per),sociedad:soc,tipo:"ajuste",origen:"amortizacion_bienes",origen_id:crypto.randomUUID(),descripcion:`Amortización de bienes de uso — ${_buFmtMes(per)} (${soc})`,lineas});
       if(!a||a._faltantes){toast("No se pudo asentar "+soc+" "+_buFmtMes(per)+(a&&a._faltantes?": faltan cuentas "+a._faltantes.join(", "):""),"err");break;}
       await sb("bienes_uso_amortizaciones",{method:"POST",body:JSON.stringify(it.map(x=>({bien_id:x.bien.id,periodo:per,monto:x.monto,asiento_id:a.id})))});
       n++;
