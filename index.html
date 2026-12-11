@@ -34063,7 +34063,7 @@ async function analizarConIA(){
     if(d.tipo)document.getElementById("comp-tipo").value=d.tipo;
     if(d.numero)document.getElementById("comp-numero").value=d.numero;
     if(d.proveedor)document.getElementById("comp-prov").value=d.proveedor;
-    if(d.cuit)document.getElementById("comp-cuit").value=d.cuit;
+    if(d.cuit){const dd=String(d.cuit).replace(/\D/g,"");document.getElementById("comp-cuit").value=dd.length===11?_cuitFmt(dd):d.cuit;}
     if(d.concepto)document.getElementById("comp-concepto").value=d.concepto;
     if(d.monto_neto!=null)document.getElementById("comp-neto").value=d.monto_neto;
     if(d.iva!=null)document.getElementById("comp-iva-monto").value=d.iva;
@@ -36305,6 +36305,13 @@ async function enviarCircularizacion(){
 async function saveComprobante(){
   const prov=document.getElementById("comp-prov").value.trim();
   if(!prov){toast("Escribí el proveedor","err");return;}
+  // CUIT: se normaliza a XX-XXXXXXXX-X; si no es válido el proveedor no se crea ni se vincula solo
+  {const ce=document.getElementById("comp-cuit"),d=String(ce.value||"").replace(/\D/g,"");
+   if(d){
+     const ok=d.length===11&&(()=>{const w=[5,4,3,2,7,6,5,4,3,2];let t=0;for(let i=0;i<10;i++)t+=+d[i]*w[i];let v=11-t%11;if(v===11)v=0;if(v===10)v=9;return v===+d[10];})();
+     if(ok)ce.value=_cuitFmt(d);
+     else if(!confirm(`⚠️ El CUIT «${ce.value}» no es válido (${d.length!==11?"tiene "+d.length+" dígitos, deben ser 11":"no coincide el dígito verificador"}).\n\nCon un CUIT inválido no se crea ni se vincula el proveedor. Corregilo con el que figura en la factura.\n\n¿Guardar igual?`)){ce.focus();return;}
+   }}
   // Detectar duplicado (solo en alta nueva, no en edición)
   if(!editCompId){
     const nro=document.getElementById("comp-numero").value.trim();
