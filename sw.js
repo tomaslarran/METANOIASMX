@@ -1,4 +1,4 @@
-const CACHE = 'metanoia-v188';
+const CACHE = 'metanoia-v189';
 const ASSETS = [
   '/',
   '/index.html'

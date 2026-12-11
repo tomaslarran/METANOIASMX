@@ -1620,6 +1620,9 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
       <input class="search" id="aq" type="text" placeholder="Buscar alumno..." oninput="onAlumnoSearch(this.value)">
       <button class="si2" id="aclr" onclick="clrAlumnoSearch()">✕</button>
     </div>
+    <select class="sel" id="a-fil-res" onchange="aFilRes=this.value;renderAlumnos()" style="max-width:240px"><option value="">Todas las residencias</option></select>
+    <select class="sel" id="a-fil-inst" onchange="aFilInst=this.value;renderAlumnos()" style="max-width:240px"><option value="">Todas las instituciones</option></select>
+    <span id="a-fil-count" style="font-size:12px;color:var(--tx3);margin-left:4px"></span>
   </div>
   <div id="alumnos-container"><div class="loading"><div class="loader"></div><div class="lt">Cargando alumnos...</div></div></div>
 </div>
@@ -12750,10 +12753,28 @@ function delInstructor(id,nombre){
 }
 
 // ── ALUMNOS ──
+// Filtros por residencia (msp_residencia) e institución (texto libre: se agrupa sin espacios de más)
+let aFilRes="",aFilInst="";
+const _aInst=a=>String(a.institucion||"").trim().replace(/\s+/g," ");
+function _aFillFiltro(id,valores,todos,sel){
+  const el=document.getElementById(id);if(!el)return;
+  const cnt={};let sin=0;
+  valores.forEach(v=>{if(v)cnt[v]=(cnt[v]||0)+1;else sin++;});
+  const ops=Object.keys(cnt).sort((x,y)=>x.localeCompare(y,"es"));
+  el.innerHTML=`<option value="">${todos}</option>`+ops.map(v=>`<option value="${esc(v)}">${esc(v)} (${cnt[v]})</option>`).join("")+(sin?`<option value="__sin">Sin dato (${sin})</option>`:"");
+  el.value=(sel&&(sel in cnt||(sel==="__sin"&&sin)))?sel:"";
+}
 function renderAlumnos(){
   const c=document.getElementById("alumnos-container");
-  const list=!aq?alumnos:alumnos.filter(a=>`${a.nombre} ${a.apellido} ${a.email||""} ${a.matricula||""} ${a.cuit||""}`.toLowerCase().includes(aq.toLowerCase()));
-  if(!list.length){c.innerHTML=`<div class="empty"><div class="ei">👨‍⚕️</div>No hay alumnos${aq?" con esa búsqueda":""}. Agregá el primero.</div>`;return}
+  _aFillFiltro("a-fil-res",alumnos.map(a=>String(a.msp_residencia||"").trim()),"Todas las residencias",aFilRes);
+  _aFillFiltro("a-fil-inst",alumnos.map(_aInst),"Todas las instituciones",aFilInst);
+  aFilRes=document.getElementById("a-fil-res")?.value||"";aFilInst=document.getElementById("a-fil-inst")?.value||"";
+  const okF=(v,f)=>!f||(f==="__sin"?!v:v===f);
+  const hayFiltro=!!(aq||aFilRes||aFilInst);
+  const list=alumnos.filter(a=>okF(String(a.msp_residencia||"").trim(),aFilRes)&&okF(_aInst(a),aFilInst)
+    &&(!aq||`${a.nombre} ${a.apellido} ${a.email||""} ${a.matricula||""} ${a.cuit||""} ${a.dni||""}`.toLowerCase().includes(aq.toLowerCase())));
+  const fc=document.getElementById("a-fil-count");if(fc)fc.textContent=hayFiltro?`${list.length} de ${alumnos.length}`:`${alumnos.length} alumnos`;
+  if(!list.length){c.innerHTML=`<div class="empty"><div class="ei">👨‍⚕️</div>No hay alumnos${hayFiltro?" con ese filtro":". Agregá el primero"}.</div>`;return}
   const colores=["#7C3AED","#3B82F6","#10B981","#F59E0B","#EC4899","#14B8A6"];
   c.innerHTML=`<div class="entity-grid">${list.map((a,i)=>`
     <div class="entity-card" onclick="editAlumno('${a.id}')">
@@ -12761,6 +12782,7 @@ function renderAlumnos(){
       <div class="entity-name">${esc(a.apellido)}, ${esc(a.nombre)}</div>
       <div class="entity-sub">${a.especialidad||"Médico"}${a.institucion?` · ${esc(a.institucion)}`:""}</div>
       <div class="entity-meta">
+        ${a.msp_residencia?`<div class="entity-row">🏛 Residencia ${esc(a.msp_residencia)}${a.msp_anio?` · ${esc(String(a.msp_anio))}° año`:""}</div>`:""}
         ${a.matricula?`<div class="entity-row">Mat. ${esc(a.matricula)}</div>`:""}
         ${a.email?`<div class="entity-row">${esc(a.email)}</div>`:""}
         ${a.telefono?`<div class="entity-row">${esc(a.telefono)}</div>`:""}
