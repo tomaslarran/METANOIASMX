@@ -9,9 +9,11 @@
 -- 2) Liquidaciones del Macro (descuento CPD con recurso, tasa vencida):
 --    SUDES    op. 130-9894825,  fecha valor 19/11/2026: cheque 70963662 (Dic-26, $20M).
 --    POINTERS op. 130-10016378, fecha valor 10/12/2026: cheque 70963707 (Ene-27) + Echeq 71208015 (Feb-27), $40M.
---    Debe Banco (neto) + Intereses pagados + IVA CF 10,5% (sobre el interés) + Percepción IVA / Haber Cheques en cartera.
---    Los cheques quedan «Descontado»; el anticipo se aplica igual al facturar el mes.
--- Criterio a confirmar con María: con recurso (¿cuenta regularizadora «Valores descontados»?) e interés entero a gasto.
+--    Debe Banco (neto) + Intereses pagados + IVA CF 10,5% (sobre el interés) + Percepción IVA / Haber 1.1.01.010
+--    «Cheques de terceros descontados» (regularizadora, saldo acreedor): es con recurso, así que el cheque sigue en la cartera
+--    hasta que vence. Al vencer sin rechazo, el panel asienta solo la baja (Debe 1.1.01.010 / Haber 1.1.01.005) al abrir Cash Flow.
+--    Los cheques quedan «Descontado» con la marca [DESCONTADO CON RECURSO]; el anticipo se aplica igual al facturar el mes.
+-- Criterio a confirmar con María: interés entero a gasto en el mes del descuento.
 -- Deshacer: anulado=true en los asientos con origen 'echeq_anticipo_recibido' y 'cheque_descuento', y volver los
 -- cheques a «Pendiente» sin fecha de cobro (y sacar la marca de las notas).
 
@@ -21,6 +23,13 @@ BEGIN;
 ALTER TABLE cf_cobranzas DROP CONSTRAINT IF EXISTS cf_cobranzas_estado_check;
 ALTER TABLE cf_cobranzas ADD CONSTRAINT cf_cobranzas_estado_check
   CHECK (estado IN ('Pendiente','Cobrado','Vencido','Endosado','Descontado'));
+
+-- Cuenta regularizadora de la cartera, en las dos sociedades
+INSERT INTO plan_cuentas (codigo, nombre, tipo, nivel, naturaleza, imputable, activa, sociedad, cuenta_padre_id)
+SELECT '1.1.01.010', 'Cheques de terceros descontados (regularizadora)', 'activo', 4, 'acreedora', true, true, p.sociedad, p.id
+FROM plan_cuentas p
+WHERE p.codigo='1.1.01' AND p.sociedad IN ('SUDES','POINTERS')
+  AND NOT EXISTS (SELECT 1 FROM plan_cuentas x WHERE x.codigo='1.1.01.010' AND x.sociedad=p.sociedad);
 
 DO $$
 DECLARE
@@ -73,7 +82,7 @@ BEGIN
     SELECT id INTO c_int  FROM plan_cuentas WHERE codigo='5.3.01.001'  AND sociedad=d.soc;
     SELECT id INTO c_iva  FROM plan_cuentas WHERE codigo='1.1.03.012'  AND sociedad=d.soc;
     SELECT id INTO c_per  FROM plan_cuentas WHERE codigo='1.1.03.003'  AND sociedad=d.soc;
-    SELECT id INTO c_cart FROM plan_cuentas WHERE codigo='1.1.01.005'  AND sociedad=d.soc;
+    SELECT id INTO c_cart FROM plan_cuentas WHERE codigo='1.1.01.010'  AND sociedad=d.soc; -- regularizadora
     IF c_bco IS NULL OR c_int IS NULL OR c_iva IS NULL OR c_per IS NULL OR c_cart IS NULL THEN RAISE EXCEPTION 'Faltan cuentas en %', d.soc; END IF;
     INSERT INTO asientos_contables (fecha, sociedad, tipo, origen, origen_id, descripcion, creado_por)
     VALUES (d.fecha, d.soc, 'ajuste', 'cheque_descuento', d.cheque_ref,
@@ -84,30 +93,31 @@ BEGIN
       (v_id, c_int,  d.interes, 0, 'Interés del descuento'),
       (v_id, c_iva,  d.iva,     0, 'IVA 10,5% sobre el interés'),
       (v_id, c_per,  d.percep,  0, 'Percepción IVA'),
-      (v_id, c_cart, 0, d.nominal,  'Cheques descontados');
+      (v_id, c_cart, 0, d.nominal,  'Cheques de terceros descontados (con recurso)');
   END LOOP;
 END $$;
 
 -- Cheques descontados: estado, fecha valor, N° de cheque (los físicos no lo tenían) y nota
 UPDATE cf_cobranzas SET estado='Descontado', fecha_cobro='2026-11-19', medio_cobro='Descuento bancario',
   numero_cheque=coalesce(numero_cheque,'70963662'),
-  notas=trim(coalesce(notas,'')||' Descontado Macro op. 130-9894825 (19/11/2026)'), updated_at=now()
+  notas=trim(coalesce(notas,'')||' [DESCONTADO CON RECURSO] Macro op. 130-9894825 (19/11/2026)'), updated_at=now()
 WHERE id='686ce5e5-a53f-4846-930e-3d52267ba698' AND estado='Pendiente';
 
 UPDATE cf_cobranzas SET estado='Descontado', fecha_cobro='2026-12-10', medio_cobro='Descuento bancario',
   numero_cheque=coalesce(numero_cheque,'70963707'),
-  notas=trim(coalesce(notas,'')||' Descontado Macro op. 130-10016378 (10/12/2026)'), updated_at=now()
+  notas=trim(coalesce(notas,'')||' [DESCONTADO CON RECURSO] Macro op. 130-10016378 (10/12/2026)'), updated_at=now()
 WHERE id='fc6e001a-3e83-473f-8ee4-df7f73da5c52' AND estado='Pendiente';
 
 UPDATE cf_cobranzas SET estado='Descontado', fecha_cobro='2026-12-10', medio_cobro='Descuento bancario',
-  notas=trim(coalesce(notas,'')||' Descontado Macro op. 130-10016378 (10/12/2026)'), updated_at=now()
+  notas=trim(coalesce(notas,'')||' [DESCONTADO CON RECURSO] Macro op. 130-10016378 (10/12/2026)'), updated_at=now()
 WHERE id='be0410a5-5f54-47e8-bcaf-b4db318af941' AND estado='Pendiente';
 
 COMMIT;
 
 -- Control (resultado esperado):
---   cartera 1.1.01.005: SUDES 20.000.000+120.000.000-20.000.000 = 140.000.000 · POINTERS 40.000.000+120.000.000-40.000.000 = 120.000.000
+--   cartera 1.1.01.005: SUDES 160.000.000 · POINTERS 160.000.000 (incluye los descontados hasta su vencimiento)
+--   regularizadora 1.1.01.010: SUDES -20.000.000 · POINTERS -40.000.000  → neto SUDES 140M, POINTERS 120M
 --   anticipos 2.1.07.001: SUDES -160.000.000 · POINTERS -160.000.000
 -- SELECT pc.sociedad, pc.codigo, sum(m.debe-m.haber) saldo
 -- FROM asientos_movimientos m JOIN asientos_contables a ON a.id=m.asiento_id JOIN plan_cuentas pc ON pc.id=m.cuenta_id
--- WHERE NOT a.anulado AND pc.codigo IN ('1.1.01.005','2.1.07.001') GROUP BY 1,2 ORDER BY 1,2;
+-- WHERE NOT a.anulado AND pc.codigo IN ('1.1.01.005','1.1.01.010','2.1.07.001') GROUP BY 1,2 ORDER BY 1,2;

@@ -14123,7 +14123,32 @@ async function loadCF(){
     const prest=cfPrestamos.filter(p=>p.activo&&p.fecha_vencimiento&&days(p.fecha_vencimiento)<=7&&days(p.fecha_vencimiento)>=0).length;
     const badge=document.getElementById("badge-cf");
     if(badge)badge.textContent=(venc+prest)||"✓";
+    if(!/\brol-/.test(document.body.className))_bajaDescontadosVencidos().catch(()=>{});
   }catch(e){cfConceptos=[];cfValores=[];cfPrestamos=[];cfCobranzas=[]}
+}
+// Cheques descontados con recurso: al descontarlos se acreditan en la regularizadora 1.1.01.010 «Cheques de terceros descontados»
+// (el cheque sigue en la cartera porque, si el librador no paga, el banco nos lo debita). Cuando vence sin rechazo se da de baja:
+// Debe 1.1.01.010 / Haber 1.1.01.005. Corre solo al cargar Cash Flow (admin), una vez por cheque. Si un cheque se rechaza, no
+// esperar al vencimiento: registrar a mano el débito del banco (Debe 1.1.01.010 / Haber Banco) y sacarle la marca.
+const CHQ_TAG_DESCONTADO="[DESCONTADO CON RECURSO]";
+async function _bajaDescontadosVencidos(){
+  if(typeof generarAsiento!=="function")return;
+  const hoy=today();
+  const cand=(cfCobranzas||[]).filter(c=>c.estado==="Descontado"&&String(c.notas||"").includes(CHQ_TAG_DESCONTADO)&&c.fecha_vencimiento&&c.fecha_vencimiento.slice(0,10)<hoy);
+  if(!cand.length)return;
+  const ya=await sb(`asientos_contables?select=origen_id&origen=eq.cheque_descontado_baja&anulado=eq.false&origen_id=in.(${cand.map(c=>c.id).join(",")})`).catch(()=>null);
+  if(!Array.isArray(ya))return;
+  const hechos=new Set(ya.map(a=>a.origen_id));
+  let n=0;
+  for(const c of cand){
+    if(hechos.has(c.id))continue;
+    const imp=Math.round((parseFloat(c.monto)||0)*100)/100;if(!(imp>0))continue;
+    const a=await generarAsiento({fecha:c.fecha_vencimiento.slice(0,10),sociedad:c.sociedad,tipo:"ajuste",origen:"cheque_descontado_baja",origen_id:c.id,
+      descripcion:`Vencimiento de cheque descontado — ${c.nombre||"cheque"}${c.numero_cheque?" N° "+c.numero_cheque:""}`,
+      lineas:[{codigo:"1.1.01.010",debe:imp,desc:"Cheques de terceros descontados"},{codigo:"1.1.01.005",haber:imp,desc:"Baja de la cartera"}]}).catch(()=>null);
+    if(a&&a.id)n++;
+  }
+  if(n)toast(`🧮 ${n} cheque${n>1?"s":""} descontado${n>1?"s":""} vencido${n>1?"s":""}: baja de la cartera asentada`,"ok");
 }
 
 let pendSubTab='pendientes';
@@ -34687,7 +34712,8 @@ function _rubCalcular(D,soc){
   const corte=D.corte,R=[];
   const add=(r)=>{r.dif=r.aux==null?null:_rubR2(r.libros-r.aux);R.push(r);};
   const esCartera=c=>/\[EN CARTERA/i.test(c.notas||"");
-  const esCheq=c=>/cheq/i.test(c.tipo||"")&&(c.estado==="Pendiente"||c.estado==="Vencido"); // en cartera hoy (los descontados o cobrados ya salieron)
+  const descVivo=c=>c.estado==="Descontado"&&String(c.notas||"").includes(CHQ_TAG_DESCONTADO)&&String(c.fecha_vencimiento||"").slice(0,10)>=today(); // descontado con recurso, todavía sin vencer
+  const esCheq=c=>/cheq/i.test(c.tipo||"")&&(c.estado==="Pendiente"||c.estado==="Vencido"||descVivo(c)); // en cartera hoy (los cobrados ya salieron; los descontados siguen hasta vencer)
   // 1. Caja en pesos
   const cajaPanel=D.caja.filter(c=>c.sociedad===soc&&(c.moneda||"ARS")==="ARS").reduce((t,c)=>t+(c.tipo==="ingreso"?1:-1)*(parseFloat(c.monto)||0),0);
   add({grupo:"Disponibilidades",rubro:"Caja en pesos",cuenta:"1.1.01.001",libros:_rubLib(D,soc,"1.1.01.001",corte).v,aux:_rubR2(cajaPanel),fuente:"Movimientos de Caja del panel (Cash Flow → Caja)",
@@ -34714,8 +34740,13 @@ function _rubCalcular(D,soc){
   const sinAs=D.cob.filter(c=>c.sociedad===soc&&esCheq(c)&&!esCartera(c));
   add({grupo:"Disponibilidades",rubro:"Cheques de terceros en cartera",cuenta:"1.1.01.005",libros:_rubLib(D,soc,"1.1.01.005",corte).v,aux:_rubR2(cart.reduce((t,c)=>t+(+c.monto||0),0)),actual:true,
     fuente:"Cheques pendientes de cobro ya ingresados en contabilidad (Cobranzas)",
-    detalle:[...cart.map(c=>`${c.nombre} · vto ${fmt(c.fecha_vencimiento)} · ${_rubM(+c.monto)}${c.estado==="Vencido"?" · VENCIDO":""}`),
+    detalle:[...cart.map(c=>`${c.nombre} · vto ${fmt(c.fecha_vencimiento)} · ${_rubM(+c.monto)}${c.estado==="Vencido"?" · VENCIDO":c.estado==="Descontado"?" · descontado (con recurso)":""}`),
       ...(sinAs.length?[`— Además hay ${sinAs.length} cheque${sinAs.length>1?"s":""} en Cobranzas por ${_rubM(sinAs.reduce((t,c)=>t+(+c.monto||0),0))} que todavía no entran a la contabilidad (se asientan al cobrar la factura): ${sinAs.map(c=>c.nombre+(c.estado==="Vencido"?" (VENCIDO)":"")).join(", ")}`]:[])]});
+  const descV=D.cob.filter(c=>c.sociedad===soc&&/cheq/i.test(c.tipo||"")&&descVivo(c));
+  const libDesc=_rubLib(D,soc,"1.1.01.010",corte,true);
+  if(libDesc.n||descV.length)add({grupo:"Disponibilidades",rubro:"Cheques de terceros descontados (regularizadora)",cuenta:"1.1.01.010",libros:libDesc.v,aux:_rubR2(descV.reduce((t,c)=>t+(+c.monto||0),0)),actual:true,
+    fuente:"Cheques descontados con recurso todavía sin vencer (resta de la cartera)",detalle:descV.map(c=>`${c.nombre} · vto ${fmt(c.fecha_vencimiento)} · ${_rubM(+c.monto)}`),
+    nota:"Saldo acreedor: se compensa con la cartera. Al vencer cada cheque, el panel lo da de baja solo (al abrir Cash Flow). Si el banco lo rechaza, registrar el débito a mano."});
   // 5. Deudores por ventas
   const fes=D.fe.filter(f=>f.sociedad===soc&&f.fecha<=corte);
   let deud=0;const pend=[];
