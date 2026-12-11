@@ -20010,7 +20010,7 @@ async function confirmarRegistrarCobro(){
       if(c.concepto_id&&c.fecha_vencimiento)await actualizarRealDesdeCobranzas(c.concepto_id,c.fecha_vencimiento.slice(0,7));
       toast(msg,"ok");
       if(c.recibo_id)await recDepositoCheque({fecha,soc,monto,medio,dest,cobranza:c}).catch(()=>{});
-      else if(String(c.notas||"").includes(FE_TAG_CARTERA))await feCobroChequeCartera({fecha,soc,monto,facturaTxt:factura,medio,dest,cobranza:c}).catch(()=>{});
+      else if(feEsAnticipoCartera(c.notas))await feCobroChequeCartera({fecha,soc,monto,facturaTxt:factura,medio,dest,cobranza:c}).catch(()=>{});
       else if(String(c.notas||"").includes(FE_TAG_COBRO_ASENTADO))await recDepositoCheque({fecha,soc,monto,medio,dest,cobranza:c,origen:"cheque_cartera_deposito"}).catch(()=>{}); // el cobro de la factura ya está asentado
       else await feCobroDesdeCashFlow({fecha,soc,monto,facturaTxt:factura,medio,dest}).catch(()=>{});
       renderCFCobranzas();renderCFResumen();
@@ -23955,6 +23955,9 @@ async function feCobroDesdeCashFlow({fecha,soc,monto,facturaTxt,medio,dest}){
 // al cobrarlos NO es un ingreso nuevo. (1) depósito: Debe cuenta de destino / Haber cartera 1.1.01.005; (2) si se indica la factura que
 // cancelan, se aplica el anticipo: Debe 2.1.07.001 Anticipos de clientes / Haber Deudores. Sin factura, el anticipo queda abierto.
 const FE_TAG_CARTERA="[EN CARTERA 30/06]";
+// Cheques recibidos después como anticipo de un cliente (ej. Echeq de Fenix del 19/11/2026): mismo tratamiento, cartera contra Anticipos de clientes
+const FE_TAG_ANTICIPO="[EN CARTERA: anticipo de cliente]";
+const feEsAnticipoCartera=n=>{n=String(n||"");return n.includes(FE_TAG_CARTERA)||n.includes(FE_TAG_ANTICIPO);};
 const FE_CTA_ANTICIPOS_CLIENTES="2.1.07.001";
 async function feCobroChequeCartera({fecha,soc,monto,facturaTxt,medio,dest,cobranza}){
   if(typeof generarAsiento!=="function")return null;
@@ -23998,7 +24001,7 @@ async function feChequesParaCobro(f){
   return (Array.isArray(rows)?rows:[]).filter(c=>{
     const n=String(c.notas||"");
     if(!_fcEsCheque(c)||n.includes(FE_TAG_COBRO_ASENTADO)||!libre(c))return false;
-    if(n.includes(FE_TAG_CARTERA))return ["Pendiente","Cobrado","Descontado"].includes(c.estado);
+    if(feEsAnticipoCartera(n))return ["Pendiente","Cobrado","Descontado"].includes(c.estado);
     return c.estado==="Pendiente";
   });
 }
@@ -24012,8 +24015,8 @@ function feCobroChequeCambio(){
   if(!c){info.innerHTML=_fcCheques.length?"Elegí el cheque o cargá uno nuevo.":"No hay cheques en la cartera de esta sociedad: cargá el nuevo.";return;}
   const f=feFacturas.find(x=>x.id===document.getElementById("fc-id").value),s=f?feSaldoCobro(f):0;
   document.getElementById("fc-monto").value=feR2(Math.min(parseFloat(c.monto)||0,s||0));
-  info.innerHTML=String(c.notas||"").includes(FE_TAG_CARTERA)
-    ?`<b>Este cheque ya estaba en la cartera desde el balance al 30/06.</b> El cobro se asienta contra <b>Anticipos de clientes</b> (Debe Anticipos / Haber Deudores): no se vuelve a sumar a la cartera.${c.estado!=="Pendiente"?` El cheque ya figura ${esc(c.estado.toLowerCase())}; su depósito no se toca.`:" Cuando lo deposites desde Cobranzas pasa al banco."}`
+  info.innerHTML=feEsAnticipoCartera(c.notas)
+    ?`<b>Este cheque ya estaba en la cartera ${String(c.notas||"").includes(FE_TAG_CARTERA)?"desde el balance al 30/06":"como anticipo del cliente"}.</b> El cobro se asienta contra <b>Anticipos de clientes</b> (Debe Anticipos / Haber Deudores): no se vuelve a sumar a la cartera.${c.estado!=="Pendiente"?` El cheque ya figura ${esc(c.estado.toLowerCase())}; su depósito no se toca.`:" Cuando lo deposites desde Cobranzas pasa al banco."}`
     :`El cheque queda en la cartera <b>atado a esta factura</b> (Debe Cheques en cartera / Haber Deudores). Cuando lo deposites desde Cobranzas, pasa de la cartera al banco sin volver a cobrar la factura.`;
 }
 // Cargar un cheque nuevo (mismo formulario de Echeq de terceros, con lectura del PDF) y volver al cobro con ese cheque elegido
@@ -24061,7 +24064,7 @@ async function feCobroAbrir(id,pre){
   document.getElementById("fc-res").innerHTML=`<b>${esc(FE_TIPOS[f.cbte_tipo]||"")} ${esc(feNum(f))}</b> · ${esc(f.receptor_nombre||"")}<br>Total ${feM(f.total)} · cobrado ${feM(feCobros[id]||0)} · <b>saldo ${feM(s)}</b>`;
   // Cheques de la cartera de esta sociedad: se preselecciona el atado a esta factura, o el del mismo importe
   _fcCheques=await feChequesParaCobro(f);
-  const etq=c=>`${c.nombre||c.librador||"Cheque"} · ${feM(c.monto)} · vto ${c.fecha_vencimiento?String(c.fecha_vencimiento).slice(0,10).split("-").reverse().join("/"):"—"}${c.estado!=="Pendiente"?" · "+c.estado.toLowerCase():""}${String(c.notas||"").includes(FE_TAG_CARTERA)?" · del balance al 30/06":""}`;
+  const etq=c=>`${c.nombre||c.librador||"Cheque"} · ${feM(c.monto)} · vto ${c.fecha_vencimiento?String(c.fecha_vencimiento).slice(0,10).split("-").reverse().join("/"):"—"}${c.estado!=="Pendiente"?" · "+c.estado.toLowerCase():""}${String(c.notas||"").includes(FE_TAG_CARTERA)?" · del balance al 30/06":String(c.notas||"").includes(FE_TAG_ANTICIPO)?" · anticipo de cliente":""}`;
   const atado=_fcCheques.find(c=>c.numero_factura&&(_fcFacturaDeTexto(c.numero_factura,f.sociedad)||{}).id===f.id);
   const dias=d=>Math.abs((new Date(d||"2100-01-01")-new Date(f.fecha))/864e5);
   const mismo=_fcCheques.filter(c=>Math.abs((parseFloat(c.monto)||0)-s)<0.01).sort((a,b)=>dias(a.fecha_vencimiento)-dias(b.fecha_vencimiento))[0]; // mismo importe, vencimiento más cercano a la factura
@@ -24081,7 +24084,7 @@ async function feCobroGuardar(){
   if(cuenta==="1.1.01.005"){
     cheque=_fcCheques.find(x=>x.id===document.getElementById("fc-cheque-sel").value);
     if(!cheque){toast("Elegí el cheque de la cartera o cargá el cheque nuevo","err");return;}
-    del3006=String(cheque.notas||"").includes(FE_TAG_CARTERA);
+    del3006=feEsAnticipoCartera(cheque.notas);
     if(del3006)cuenta=FE_CTA_ANTICIPOS_CLIENTES;     // ya estaba en la cartera desde la apertura: se aplica el anticipo
   }
   const btn=document.getElementById("fc-btn");btn.disabled=true;
@@ -34656,7 +34659,7 @@ async function _rubCargar(corte){
     _sbAll(`caja_movimientos?select=sociedad,fecha,tipo,monto,moneda&fecha=lte.${corte}`),
     sb("extractos_bancarios?select=id,sociedad,periodo_desde,periodo_hasta,saldo_final&order=periodo_hasta.desc"),
     _sbAll(`banco_movimientos?select=sociedad,fecha,saldo,extracto_id,created_at&saldo=not.is.null&fecha=lte.${corte}&order=fecha.desc,created_at.desc`).catch(()=>[]),
-    _sbAll("cf_cobranzas?select=id,nombre,sociedad,monto,estado,tipo,notas,fecha_vencimiento,numero_cheque&estado=in.(Pendiente,Vencido)"),
+    _sbAll("cf_cobranzas?select=id,nombre,sociedad,monto,estado,tipo,notas,fecha_vencimiento,numero_cheque,numero_factura,fecha_emision&estado=in.(Pendiente,Vencido,Descontado,Cobrado)"),
     sb("cf_inversiones?select=nombre,sociedad,estado,valor_actual,capital,entidad"),
     sb("anticipos_proveedores?select=sociedad,fecha,proveedor,monto,monto_aplicado,estado"),
     _sbAll("comprobantes_compra?select=id,sociedad,fecha,fecha_imputacion,tipo,numero,proveedor,total,estado,monto_pagado,moneda"),
@@ -34684,7 +34687,7 @@ function _rubCalcular(D,soc){
   const corte=D.corte,R=[];
   const add=(r)=>{r.dif=r.aux==null?null:_rubR2(r.libros-r.aux);R.push(r);};
   const esCartera=c=>/\[EN CARTERA/i.test(c.notas||"");
-  const esCheq=c=>/cheq/i.test(c.tipo||"");
+  const esCheq=c=>/cheq/i.test(c.tipo||"")&&(c.estado==="Pendiente"||c.estado==="Vencido"); // en cartera hoy (los descontados o cobrados ya salieron)
   // 1. Caja en pesos
   const cajaPanel=D.caja.filter(c=>c.sociedad===soc&&(c.moneda||"ARS")==="ARS").reduce((t,c)=>t+(c.tipo==="ingreso"?1:-1)*(parseFloat(c.monto)||0),0);
   add({grupo:"Disponibilidades",rubro:"Caja en pesos",cuenta:"1.1.01.001",libros:_rubLib(D,soc,"1.1.01.001",corte).v,aux:_rubR2(cajaPanel),fuente:"Movimientos de Caja del panel (Cash Flow → Caja)",
@@ -34777,9 +34780,9 @@ function _rubCalcular(D,soc){
   const ap=D.apo.filter(a=>a.sociedad===soc&&(a.fecha||"")<=corte).reduce((t,a)=>t+(a.tipo==="devolucion"?-1:1)*(+a.monto||0),0);
   add({grupo:"Deudas",rubro:"Aportes de socios (pagos con plata propia)",cuenta:ctaAp,libros:_rubLib(D,soc,ctaAp,corte,true).v,aux:_rubR2(ap),fuente:"Aportes menos devoluciones (Cuentas Corrientes → 🤝 Socios)"});
   // 14. Anticipos de clientes: los cheques de Fenix que venían en la cartera al 30/06 y todavía no se aplicaron
-  const antCli=D.cob.filter(c=>c.sociedad===soc&&/\[EN CARTERA 30\/06\]/i.test(c.notas||""));
+  const antCli=D.cob.filter(c=>c.sociedad===soc&&/\[EN CARTERA (30\/06|: anticipo de cliente)\]/i.test(c.notas||"")&&!c.numero_factura&&(/30\/06/.test(c.notas||"")||String(c.fecha_emision||"").slice(0,10)<=corte));
   const libAC=_rubLib(D,soc,"2.1.07.001",corte,true);
-  if(libAC.n||antCli.length)add({grupo:"Deudas",rubro:"Anticipos de clientes",cuenta:"2.1.07.001",libros:libAC.v,aux:_rubR2(antCli.reduce((t,c)=>t+(+c.monto||0),0)),actual:true,fuente:"Cheques del balance al 30/06 todavía sin aplicar a una factura",
+  if(libAC.n||antCli.length)add({grupo:"Deudas",rubro:"Anticipos de clientes",cuenta:"2.1.07.001",libros:libAC.v,aux:_rubR2(antCli.reduce((t,c)=>t+(+c.monto||0),0)),actual:true,fuente:"Cheques en cartera como anticipo (balance al 30/06 y Echeq recibidos después) todavía sin aplicar a una factura",
     detalle:antCli.map(c=>`${c.nombre} · vto ${fmt(c.fecha_vencimiento)} · ${_rubM(+c.monto)}`),nota:"Cada mes, al facturar a Fenix, se aplica el anticipo con 🧮 Contabilizar cobro → el cheque del mes."});
   // 15. Tarjetas: sin respaldo en el panel (se controla contra el último resumen)
   const tj=_rubLib(D,soc,"2.1.06.",corte,true);
