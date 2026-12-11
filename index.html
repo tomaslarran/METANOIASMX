@@ -23450,8 +23450,8 @@ async function remGenerarPDF(r){
   });
   doc.setFont("helvetica","bold");doc.text(`Total de unidades: ${tot}`,R-2,y+6,{align:"right"});y+=12;
   if(r.observaciones){doc.setFont("helvetica","italic");doc.setFontSize(8.5);const o=doc.splitTextToSize("Observaciones: "+r.observaciones,R-L);doc.text(o,L,y);y+=o.length*4+4;}
-  if(y>238){doc.addPage();y=20;}
-  const fy=Math.max(y+8,238);doc.setDrawColor(120);doc.setFont("helvetica","normal");doc.setFontSize(8.5);
+  if(y+8+34>286){doc.addPage();y=20;}
+  const fy=Math.max(y+8,236);doc.setDrawColor(120);doc.setFont("helvetica","normal");doc.setFontSize(8.5);
   const firma=(x0,tit)=>{doc.setFont("helvetica","bold");doc.text(tit,x0,fy);doc.setFont("helvetica","normal");["Firma","Aclaración","DNI","Fecha"].forEach((t,k)=>{doc.line(x0+20,fy+8+k*8,x0+86,fy+8+k*8);doc.text(t+":",x0,fy+8+k*8);});};
   firma(L,r.tipo==="recepcion"?"Entregó":"Entregó ("+r.sociedad+")");firma(108,r.tipo==="recepcion"?"Recibió ("+r.sociedad+")":"Recibió conforme");
   doc.setFontSize(7.5);doc.setTextColor(110);doc.text("Documento interno de entrega/recepción de bienes. No válido como factura.",L,290);doc.setTextColor(0);
