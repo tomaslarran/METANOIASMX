@@ -9911,6 +9911,7 @@ async function loadCursoClases(cursoId){
       items=await sb(`clase_items?clase_id=in.(${ids})`);
     }
     _cursoClases[cursoId]=clases.map(cl=>({...cl,items:items.filter(it=>it.clase_id===cl.id)}));
+    await _salasCargar();await _grabCargar(clases.map(c=>c.id));
     renderCursoClases(cursoId);
   }catch(e){cont.innerHTML=`<div style="color:var(--re);padding:16px">Error: ${e.message}</div>`;}
 }
@@ -9923,7 +9924,7 @@ function renderCursoClases(cursoId){
   cont.innerHTML=`
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px">
       <div style="font-size:12px;color:var(--tx3)">${clases.length} clase${clases.length!==1?"s":""} · ${totalHoras.toFixed(1)}h total de prácticas</div>
-      <button class="btn sm" onclick="openNuevaClase('${cursoId}')">+ Nueva clase</button>
+      <span style="display:flex;gap:6px"><button class="btn sm sec admin-only-el" onclick="abrirSalas()" title="Salas del centro y qué cámaras las cubren">🏠 Salas y cámaras</button><button class="btn sm" onclick="openNuevaClase('${cursoId}')">+ Nueva clase</button></span>
     </div>
     ${clases.length===0?`<div style="color:var(--tx3);text-align:center;padding:32px">Sin clases cargadas. Agregá la primera clase.</div>`:""}
     ${clases.map((cl,idx)=>{
@@ -9937,6 +9938,7 @@ function renderCursoClases(cursoId){
           </div>
           <button class="btn sm sec" onclick="deleteClase('${cl.id}','${cursoId}')" style="color:var(--re)">✕</button>
         </div>
+        ${_claseSalaFila(cl,cursoId)}
         <div style="padding:10px 14px">
           ${cl.items.length===0?`<div style="font-size:11px;color:var(--tx3);padding:6px 0">Sin prácticas cargadas</div>`:""}
           ${cl.items.map(it=>`
@@ -10046,6 +10048,136 @@ async function updateClaseDriveUrl(claseId,cursoId,url){
   }catch(e){toast("Error: "+e.message,"err");}
 }
 
+// ── SALAS Y GRABACIONES DE PRÁCTICAS ─────────────────────────────────────
+// La grabadora Hikvision graba todo en forma continua; un programa en la PC de las cámaras descarga, al terminar
+// cada práctica con sala y horario, el tramo de las cámaras de esa sala y lo anota en `grabaciones`.
+let _salas=null,_grabs={};
+async function _salasCargar(force){
+  if(_salas&&!force)return _salas;
+  _salas=await sb("salas?select=*&order=nombre").catch(()=>null);
+  return _salas;
+}
+async function _grabCargar(ids){
+  if(!ids||!ids.length)return;
+  const r=await sb(`grabaciones?clase_id=in.(${ids.join(",")})&select=*&order=camara`).catch(()=>null);
+  if(!r)return;
+  ids.forEach(id=>{_grabs[id]=[];});
+  r.forEach(g=>{(_grabs[g.clase_id]=_grabs[g.clase_id]||[]).push(g);});
+}
+const _GRAB_EST={pendiente:["⏳","Pendiente","var(--tx3)"],descargando:["⬇️","Descargando","#2563EB"],lista:["✅","Lista","var(--gr)"],sin_video:["⚠️","Sin video","#D97706"],error:["❌","Error","var(--re)"],descartada:["🚫","Descartada","var(--tx4)"]};
+function _salaNombre(id){return (_salas||[]).find(x=>x.id===id)?.nombre||"";}
+function _grabResumen(cl){
+  const gs=_grabs[cl.id]||[];
+  if(gs.length){
+    const ok=gs.filter(g=>g.estado==="lista").length,err=gs.filter(g=>g.estado==="error"||g.estado==="sin_video").length;
+    const col=err?"var(--re)":ok===gs.length?"var(--gr)":"#2563EB";
+    return `<span style="color:${col};font-weight:600">🎥 ${ok}/${gs.length} cámaras${err?` · ${err} con problema`:""}</span>`;
+  }
+  if(!cl.sala_id)return '<span style="color:var(--tx4)">🎥 sin sala: no se graba</span>';
+  if(!cl.fecha||!cl.hora_inicio||!cl.hora_fin)return '<span style="color:#D97706">🎥 falta fecha u horario para grabar</span>';
+  const sala=(_salas||[]).find(x=>x.id===cl.sala_id);
+  if(sala&&!sala.grabar)return '<span style="color:var(--tx4)">🎥 la sala no graba</span>';
+  return `<span style="color:var(--tx3)">🎥 se descarga al terminar${sala?` (cámaras ${(sala.camaras||[]).join(", ")})`:""}</span>`;
+}
+function _claseSalaFila(cl,cursoId){
+  if(_salas===null)return "";
+  const ro=loggedUser?.rol!=="admin";
+  const opts=`<option value="">— Sin sala —</option>`+(_salas||[]).filter(x=>x.activo||x.id===cl.sala_id).map(x=>`<option value="${x.id}"${x.id===cl.sala_id?" selected":""}>${esc(x.nombre)}</option>`).join("");
+  const h=v=>v?String(v).slice(0,5):"";
+  return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid var(--b);font-size:12px">
+    <span style="color:var(--tx3)">🏠 Sala</span>
+    <select class="fi sel" style="max-width:240px;font-size:12px" ${ro?"disabled":""} onchange="claseSetCampo('${cl.id}','${cursoId}','sala_id',this.value||null)">${opts}</select>
+    <span style="color:var(--tx3)">🕐</span>
+    <input class="fi" type="time" style="width:96px;font-size:12px" value="${h(cl.hora_inicio)}" ${ro?"disabled":""} onchange="claseSetCampo('${cl.id}','${cursoId}','hora_inicio',this.value||null)">
+    <span style="color:var(--tx3)">a</span>
+    <input class="fi" type="time" style="width:96px;font-size:12px" value="${h(cl.hora_fin)}" ${ro?"disabled":""} onchange="claseSetCampo('${cl.id}','${cursoId}','hora_fin',this.value||null)">
+    <span style="flex:1"></span>
+    <button class="btn sm sec" onclick="verGrabaciones('${cl.id}')">${_grabResumen(cl)}</button>
+  </div>`;
+}
+async function claseSetCampo(claseId,cursoId,campo,valor){
+  const cl=(_cursoClases[cursoId]||[]).find(c=>c.id===claseId);
+  const body={[campo]:valor};
+  if(cl&&(campo==="hora_inicio"||campo==="hora_fin")){
+    const ini=campo==="hora_inicio"?valor:cl.hora_inicio,fin=campo==="hora_fin"?valor:cl.hora_fin;
+    if(ini&&fin){const m=t=>{const[a,b]=String(t).split(":").map(Number);return a*60+b;};const d=m(fin)-m(ini);
+      if(d<=0){toast("La hora de fin tiene que ser posterior a la de inicio","err");renderCursoClases(cursoId);return;}
+      body.duracion_min=d;}
+  }
+  try{
+    await sb(`curso_clases?id=eq.${claseId}`,{method:"PATCH",body:JSON.stringify(body)});
+    if(cl)Object.assign(cl,body);
+    renderCursoClases(cursoId);
+    if((_grabs[claseId]||[]).length&&campo!=="sala_id")toast("Ojo: esta práctica ya tiene grabaciones con el horario anterior","inf");
+  }catch(e){toast("Error: "+String(e.message||e).slice(0,140),"err");renderCursoClases(cursoId);}
+}
+async function verGrabaciones(claseId){
+  await _salasCargar();
+  let cl=null;
+  for(const k in _cursoClases){cl=(_cursoClases[k]||[]).find(c=>c.id===claseId)||cl;}
+  if(!cl&&typeof _msp!=="undefined")cl=(_msp.clases||[]).find(c=>c.id===claseId)||null;
+  if(!cl){const r=await sb(`curso_clases?id=eq.${claseId}&select=*`).catch(()=>[]);cl=r[0];}
+  if(!cl)return;
+  await _grabCargar([claseId]);
+  const gs=_grabs[claseId]||[],sala=(_salas||[]).find(x=>x.id===cl.sala_id),adm=loggedUser?.rol==="admin";
+  const tam=b=>b?(b/1073741824).toFixed(2)+" GB":"";
+  _buOv("modal-grab",`<div style="font-size:14px;font-weight:700;margin-bottom:4px">🎥 Grabaciones — ${esc(cl.nombre)}</div>
+    <div style="font-size:12px;color:var(--tx3);margin-bottom:12px">${cl.fecha?fmt(cl.fecha):"sin fecha"} · ${cl.hora_inicio?String(cl.hora_inicio).slice(0,5)+"–"+String(cl.hora_fin||"").slice(0,5):"sin horario"} · ${sala?esc(sala.nombre)+" (cámaras "+(sala.camaras||[]).join(", ")+")":"sin sala"}</div>
+    ${gs.length?`<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:var(--tx3);text-align:left;border-bottom:1px solid var(--b)"><th style="padding:5px">Cámara</th><th style="padding:5px">Estado</th><th style="padding:5px">Archivo</th><th style="padding:5px;text-align:right">Tamaño</th>${adm?'<th></th>':""}</tr></thead><tbody>${gs.map(g=>{const e=_GRAB_EST[g.estado]||["",g.estado,""];return`<tr style="border-bottom:1px solid var(--b2)"><td style="padding:5px">Cámara ${g.camara}</td><td style="padding:5px;color:${e[2]};font-weight:600">${e[0]} ${e[1]}${g.error?`<div style="font-size:10px;font-weight:400;color:var(--tx3)">${esc(g.error)}</div>`:""}</td><td style="padding:5px;font-size:11px;word-break:break-all">${g.url?`<a href="${esc(g.url)}" target="_blank" rel="noopener">Ver</a> · `:""}${esc(g.archivo||"")}</td><td style="padding:5px;text-align:right">${tam(g.tamano_bytes)}</td>${adm?`<td style="padding:5px;white-space:nowrap">${g.estado!=="pendiente"&&g.estado!=="descargando"?`<button class="btn sm sec" onclick="grabReintentar('${g.id}','${claseId}')" title="Volver a descargar">🔄</button>`:""}${g.estado!=="descartada"?`<button class="btn sm sec" onclick="grabDescartar('${g.id}','${claseId}')" title="No descargar esta cámara">🚫</button>`:""}</td>`:""}</tr>`;}).join("")}</tbody></table>`
+      :`<div class="empty" style="padding:16px 0">${_grabResumen(cl)}</div>`}
+    <div style="font-size:11px;color:var(--tx3);margin-top:10px">La grabadora graba todas las cámaras sin parar. Cuando termina una práctica con sala y horario, el programa de la PC de las cámaras descarga el tramo (con ${sala?.margen_min??5} min de margen) y lo deja en <code>D:\\grabaciones metanoia\\PRÁCTICAS</code>.</div>
+    <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn" onclick="document.getElementById('modal-grab').remove()">Cerrar</button></div>`);
+}
+async function grabReintentar(id,claseId){
+  try{await sb(`grabaciones?id=eq.${id}`,{method:"PATCH",body:JSON.stringify({estado:"pendiente",intentos:0,error:null,updated_at:new Date().toISOString()})});toast("Se vuelve a descargar en la próxima pasada","ok");verGrabaciones(claseId);}
+  catch(e){toast("Error: "+String(e.message||e).slice(0,140),"err");}
+}
+async function grabDescartar(id,claseId){
+  if(!confirm("¿No descargar esta cámara para esta práctica?"))return;
+  try{await sb(`grabaciones?id=eq.${id}`,{method:"PATCH",body:JSON.stringify({estado:"descartada",updated_at:new Date().toISOString()})});verGrabaciones(claseId);}
+  catch(e){toast("Error: "+String(e.message||e).slice(0,140),"err");}
+}
+// Catálogo de salas
+async function abrirSalas(){
+  const s=await _salasCargar(true);
+  if(s===null){toast("Falta correr sql_grabaciones_salas.sql en Supabase","err");return;}
+  const adm=loggedUser?.rol==="admin";
+  _buOv("modal-salas",`<div style="font-size:14px;font-weight:700;margin-bottom:4px">🏠 Salas y cámaras</div>
+    <div style="font-size:12px;color:var(--tx3);margin-bottom:12px">Cada sala con las cámaras que la cubren (número de cámara de iVMS: la cámara 1 es la IP .201). Las prácticas con sala y horario se descargan solas de la grabadora al terminar.</div>
+    <table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:10px"><thead><tr style="color:var(--tx3);text-align:left;border-bottom:1px solid var(--b)"><th style="padding:5px">Sala</th><th style="padding:5px">Cámaras</th><th style="padding:5px">Graba</th><th style="padding:5px">Margen</th><th style="padding:5px">Notas</th>${adm?"<th></th>":""}</tr></thead>
+    <tbody>${s.length?s.map(x=>`<tr style="border-bottom:1px solid var(--b2);${x.activo?"":"opacity:.5"}"><td style="padding:5px;font-weight:600">${esc(x.nombre)}</td><td style="padding:5px">${(x.camaras||[]).join(", ")||"—"}</td><td style="padding:5px">${x.grabar?"Sí":"No"}</td><td style="padding:5px">${x.margen_min} min</td><td style="padding:5px;color:var(--tx3);font-size:11px">${esc(x.notas||"")}</td>${adm?`<td style="padding:5px"><button class="btn sm sec" onclick="editarSala('${x.id}')">✎</button></td>`:""}</tr>`).join(""):'<tr><td colspan="6" style="padding:12px;color:var(--tx3)">Todavía no hay salas.</td></tr>'}</tbody></table>
+    <div style="display:flex;justify-content:flex-end;gap:8px">${adm?'<button class="btn pri" onclick="editarSala()">＋ Nueva sala</button>':""}<button class="btn" onclick="document.getElementById('modal-salas').remove()">Cerrar</button></div>`);
+}
+function editarSala(id){
+  const x=id?(_salas||[]).find(s=>s.id===id):null;
+  _buOv("modal-sala-ed",`<div style="font-size:14px;font-weight:700;margin-bottom:12px">${x?"Editar sala":"Nueva sala"}</div>
+    <div class="form-grid-2">
+      <div class="fg form-full"><label class="fl">Nombre *</label><input class="fi" id="sal-nom" value="${esc(x?.nombre||"")}" placeholder="Ej. Quirófano 1"></div>
+      <div class="fg form-full"><label class="fl">Cámaras * (números separados por coma, 1 a 32)</label><input class="fi" id="sal-cam" value="${(x?.camaras||[]).join(", ")}" placeholder="Ej. 7, 8, 9, 10"></div>
+      <div class="fg"><label class="fl">Sede</label><input class="fi" id="sal-sede" value="${esc(x?.sede||"España 1440")}"></div>
+      <div class="fg"><label class="fl">Margen (min)</label><input class="fi" type="number" min="0" max="60" id="sal-mg" value="${x?.margen_min??5}"></div>
+      <div class="fg"><label class="fl"><input type="checkbox" id="sal-grab" ${x?.grabar===false?"":"checked"}> Descargar las prácticas de esta sala</label></div>
+      <div class="fg"><label class="fl"><input type="checkbox" id="sal-act" ${x?.activo===false?"":"checked"}> Activa</label></div>
+      <div class="fg form-full"><label class="fl">Notas</label><input class="fi" id="sal-notas" value="${esc(x?.notas||"")}"></div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px"><button class="btn" onclick="document.getElementById('modal-sala-ed').remove()">Cancelar</button><button class="btn pri" onclick="guardarSala('${x?.id||""}')">Guardar</button></div>`);
+}
+async function guardarSala(id){
+  const v=k=>document.getElementById(k).value.trim();
+  const nombre=v("sal-nom");
+  const cams=v("sal-cam").split(/[^0-9]+/).filter(Boolean).map(Number);
+  if(!nombre){toast("Poné el nombre de la sala","err");return;}
+  if(!cams.length||cams.some(n=>n<1||n>32)){toast("Cargá las cámaras como números del 1 al 32","err");return;}
+  const body={nombre,camaras:[...new Set(cams)].sort((a,b)=>a-b),sede:v("sal-sede")||null,margen_min:Math.max(0,Math.min(60,parseInt(v("sal-mg"),10)||0)),grabar:document.getElementById("sal-grab").checked,activo:document.getElementById("sal-act").checked,notas:v("sal-notas")||null};
+  try{
+    if(id)await sb(`salas?id=eq.${id}`,{method:"PATCH",body:JSON.stringify(body)});
+    else await sb("salas",{method:"POST",body:JSON.stringify(body)});
+    document.getElementById("modal-sala-ed")?.remove();toast("✓ Sala guardada","ok");
+    await abrirSalas();
+    for(const k in _cursoClases)renderCursoClases(k);
+    if(document.getElementById("msp-tab")&&_msp?.tab==="practicas")_mspTabPracticas();
+  }catch(e){toast(/duplicate|unique/i.test(String(e.message))?"Ya hay una sala con ese nombre":"Error: "+String(e.message||e).slice(0,140),"err");}
+}
 function editClaseDriveUrl(claseId,cursoId,currentUrl){
   for(const cl of (_cursoClases[cursoId]||[])){if(cl.id===claseId){cl.drive_url=null;break;}}
   renderCursoClases(cursoId);
@@ -34254,6 +34386,7 @@ async function loadMsp(){
       sb("msp_periodos?activo=eq.true&order=inicio.desc&limit=1"),
       sb(`cursos?linea_negocio=eq.${L}&select=id,nombre,estado,fecha_inicio,fecha_fin,msp_residencia,msp_hospital,msp_circuito&order=nombre.asc`)]);
     _msp.per=per[0]||null;_msp.cursos=cursos;
+    if(loggedUser?.rol!=="ministerio")await _salasCargar(true).catch(()=>null);
     const ids=cursos.map(c=>c.id);
     if(ids.length){
       const inq=`in.(${ids.join(",")})`;
@@ -34514,19 +34647,21 @@ function _mspTabPracticas(){
       <select class="fi sel" style="max-width:150px" onchange="_msp.mes=this.value;_mspTabPracticas()"><option value="">Todos los meses</option>${meses.map(m=>`<option value="${m}"${_msp.mes===m?" selected":""}>${_mspMesLabel(m)}</option>`).join("")}</select>
       <select class="fi sel" style="max-width:260px" onchange="_msp.fCurso=this.value;_mspTabPracticas()"><option value="">Todas las residencias</option>${cursosV.map(c=>`<option value="${c.id}"${_msp.fCurso===c.id?" selected":""}>${esc(c.msp_residencia||c.nombre)}</option>`).join("")}</select>
       <span style="flex:1"></span>
+      ${loggedUser?.rol==="admin"?`<button class="btn sec" onclick="abrirSalas()" title="Salas del centro y qué cámaras las cubren">🏠 Salas y cámaras</button>`:""}
       ${_mspPuedeEditar()&&cursosV.length?`<button class="btn pri" onclick="mspNuevaPractica()">＋ Práctica</button>`:""}
     </div>
     ${cl.length?`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
       <thead><tr style="color:var(--tx3);text-align:left;border-bottom:1px solid var(--b)"><th style="padding:6px">Fecha</th><th style="padding:6px">Residencia</th><th style="padding:6px">Práctica / módulo</th><th style="padding:6px">Nivel</th><th style="padding:6px;text-align:right">Presentes</th><th style="padding:6px;text-align:right">Horas</th><th style="padding:6px">Instructor</th><th style="padding:6px"></th></tr></thead>
       <tbody>${cl.map(c=>{const as=_msp.asis.filter(a=>a.clase_id===c.id),pres=as.filter(a=>a.presente).length,ins=_msp.ins.filter(i=>i.curso_id===c.id).length,h=as.reduce((t,a)=>t+_mspCuentaHoras(a),0);
         return`<tr style="border-bottom:1px solid var(--b2)"><td style="padding:6px;white-space:nowrap">${fmt(c.fecha)}${c.hora_inicio?` <span style="color:var(--tx3)">${String(c.hora_inicio).slice(0,5)}–${String(c.hora_fin||"").slice(0,5)}</span>`:""}</td>
-          <td style="padding:6px">${esc(_mspCurso(c.curso_id)?.msp_residencia||"")}</td><td style="padding:6px"><div style="font-weight:600">${esc(c.nombre)}</div><div style="color:var(--tx3);font-size:11px">${esc(c.modulo||"")}${c.sede?" · "+esc(c.sede):""}</div></td>
+          <td style="padding:6px">${esc(_mspCurso(c.curso_id)?.msp_residencia||"")}</td><td style="padding:6px"><div style="font-weight:600">${esc(c.nombre)}</div><div style="color:var(--tx3);font-size:11px">${esc(c.modulo||"")}${c.sede?" · "+esc(c.sede):""}${c.sala_id&&_salas?" · 🏠 "+esc(_salaNombre(c.sala_id)):""}</div></td>
           <td style="padding:6px">${c.nivel_simulacion||"—"}</td><td style="padding:6px;text-align:right">${pres} / ${ins}</td><td style="padding:6px;text-align:right">${_mspH(h)}</td>
           <td style="padding:6px">${c.certificada_en?`<span style="color:var(--gr);font-weight:700">✓ certificada</span><div style="font-size:10px;color:var(--tx3)">${esc(c.certificada_por||"")}</div>`:`<span style="color:#D97706">pendiente</span>`}</td>
-          <td style="padding:6px;white-space:nowrap"><button class="btn sm" onclick="mspAsistencia('${c.id}')">${_mspPuedeEditar()&&!c.certificada_en?"📝 Asistencia":"Ver"}</button>${_mspMeetBtn(c)}</td></tr>`;}).join("")}</tbody></table></div>`
+          <td style="padding:6px;white-space:nowrap"><button class="btn sm" onclick="mspAsistencia('${c.id}')">${_mspPuedeEditar()&&!c.certificada_en?"📝 Asistencia":"Ver"}</button>${_mspMeetBtn(c)}${c.sala_id&&loggedUser?.rol!=="ministerio"?`<button class="btn sm sec" onclick="verGrabaciones('${c.id}')" title="Grabaciones de la práctica">🎥</button>`:""}</td></tr>`;}).join("")}</tbody></table></div>`
       :'<div class="empty">No hay prácticas en este filtro.</div>'}`;
 }
-function mspNuevaPractica(){
+async function mspNuevaPractica(){
+  await _salasCargar();
   const cs=_mspCursosVisibles(),per=_msp.per;
   _buOv("modal-mspc",`<div style="font-size:14px;font-weight:700;margin-bottom:12px">Nueva práctica</div>
     <div class="form-grid-2">
@@ -34538,6 +34673,7 @@ function mspNuevaPractica(){
       <div class="fg"><label class="fl">Hora fin *</label><input class="fi" type="time" id="mspk-fin" value="12:00"></div>
       <div class="fg"><label class="fl">Módulo</label><input class="fi" id="mspk-modulo" placeholder="Ej. E3 Vía aérea"></div>
       <div class="fg"><label class="fl">Sede</label><input class="fi" id="mspk-sede" placeholder="España 1440"></div>
+      <div class="fg form-full"><label class="fl">Sala (para la grabación automática)</label><select class="fi sel" id="mspk-sala"><option value="">— Sin sala —</option>${(_salas||[]).filter(x=>x.activo).map(x=>`<option value="${x.id}">${esc(x.nombre)} · cámaras ${(x.camaras||[]).join(", ")}</option>`).join("")}</select></div>
       <div class="fg form-full"><label class="fl">Estación / escenario</label><input class="fi" id="mspk-est"></div>
     </div>
     <div style="font-size:11px;color:var(--tx3);margin:6px 0 10px">La práctica se agrega a las clases del curso. Un participante no puede repetir un módulo ya cursado.</div>
@@ -34546,6 +34682,7 @@ function mspNuevaPractica(){
 async function mspGuardarPractica(){
   const v=k=>document.getElementById(k).value.trim();
   const d={curso_id:v("mspk-curso"),nombre:v("mspk-nombre"),fecha:v("mspk-fecha"),hora_inicio:v("mspk-ini"),hora_fin:v("mspk-fin"),modulo:v("mspk-modulo")||null,sede:v("mspk-sede")||null,estacion:v("mspk-est")||null,nivel_simulacion:parseInt(v("mspk-nivel"),10)||null};
+  const salaSel=document.getElementById("mspk-sala")?.value;if(salaSel)d.sala_id=salaSel;
   if(!d.curso_id||!d.nombre||!d.fecha){toast("Completá curso, nombre y fecha","err");return;}
   if(_mspHorasEntre(d.hora_inicio,d.hora_fin)<=0){toast("La hora de fin tiene que ser posterior a la de inicio","err");return;}
   d.duracion_min=Math.round(_mspHorasEntre(d.hora_inicio,d.hora_fin)*60);
