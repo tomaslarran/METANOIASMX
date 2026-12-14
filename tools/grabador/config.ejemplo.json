@@ -1,0 +1,17 @@
+{
+  "panelUrl": "https://jppxmdvddvbsvymogvcp.supabase.co/functions/v1/grabaciones-equipo",
+  "equipoClave": "PEGAR ACÁ EL VALOR DEL SECRET GRABACIONES_CLAVE",
+  "equipo": "pc-camaras",
+  "nvrHost": "192.168.0.101",
+  "nvrPuerto": 80,
+  "nvrUsuario": "panel-grabaciones",
+  "nvrClave": "CLAVE DEL USUARIO DE SOLO REPRODUCCIÓN",
+  "canalOffset": 32,
+  "stream": 1,
+  "horaNvr": "local",
+  "carpeta": "D:\\grabaciones metanoia\\PRÁCTICAS",
+  "ffmpeg": "C:\\Program Files\\Shutter Encoder\\Library\\ffmpeg.exe",
+  "diasAtras": 14,
+  "intervaloMin": 5,
+  "paralelo": 2
+}
