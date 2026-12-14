@@ -452,7 +452,7 @@ Mismo token Sanctum que el resto de la API. El panel manda de a uno:
 ```
 
 - `dni`, `cuit`, `telefono`, `matricula` e `institucion` pueden venir en `null`. `cuit` viene con 11 dígitos sin guiones.
-- **Idempotente:** si ya existe un usuario con ese `email` (o ese `dni`), se actualizan sus datos y su rol; no se duplica. Conviene guardar `panel_id` para reconocerlo después.
+- **Idempotente:** **la clave de identidad es el `cuit`** (11 dígitos sin guiones): si ya existe un usuario con ese `cuit`, se actualizan sus datos y su rol; no se duplica. Solo si el `cuit` viene en `null` se reconoce por `email`. El `dni` es un dato más, no identifica. Conviene guardar `panel_id` para reconocerlo después.
 - **Mail para crear la clave:** con `enviar_mail_clave: true`, si el usuario todavía no tiene clave se le manda el link para crearla (vence a los 7 días). Si ya tiene clave, no se manda nada. Reenviar = volver a llamar al mismo endpoint.
 - `activo: false` desactiva el acceso sin borrar sus cursos.
 - **Rol `instructor`:** crea y modifica sus propios cursos y ve a sus alumnos. No ve pagos, facturas ni cursos de otros instructores.
