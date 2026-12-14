@@ -472,9 +472,22 @@ async function procesarPagoAprobado(supabase: SB, d: any, cuit: string | null, a
   const emailDestino = cliente?.email || a.email || d.alumno_email || null;
   const nombreCliente = cliente?.nombre_completo || nombreAlumno(a);
 
-  // ¿Está ARCA de POINTERS en producción y activo?
+  // Sociedad real del curso pagado (los cursos de la plataforma son de SUDES salvo que el
+  // curso del panel diga lo contrario; sin curso_id, ej. suscripciones, también va a SUDES).
+  let sociedad = "SUDES";
+  if (d.curso_id != null) {
+    const { data: elCurso } = await supabase.from("elearning_cursos")
+      .select("panel_curso_id").eq("elearning_id", String(d.curso_id)).limit(1);
+    const panelCursoId = elCurso?.[0]?.panel_curso_id;
+    if (panelCursoId) {
+      const { data: cursoRow } = await supabase.from("cursos").select("sociedad").eq("id", panelCursoId).limit(1);
+      if (cursoRow?.[0]?.sociedad) sociedad = cursoRow[0].sociedad;
+    }
+  }
+
+  // ¿Está ARCA de esa sociedad en producción y activo?
   const { data: arcaCfg } = await supabase.from("arca_config")
-    .select("ambiente,activo,pto_vta").eq("sociedad", "POINTERS").limit(1);
+    .select("ambiente,activo,pto_vta").eq("sociedad", sociedad).limit(1);
   const arca = arcaCfg?.[0] ?? null;
   const arcaActiva = arca?.activo && arca?.ambiente === "produccion";
 
@@ -493,7 +506,7 @@ async function procesarPagoAprobado(supabase: SB, d: any, cuit: string | null, a
         },
         body: JSON.stringify({
           action: "emitir",
-          sociedad: "POINTERS",
+          sociedad,
           cbte_tipo: cbte.cbte_tipo,
           receptor: {
             doc_nro: cuit || "0",

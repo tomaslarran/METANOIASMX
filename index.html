@@ -7492,10 +7492,12 @@ async function selectCurso(id){
   _cursoDetalleId=id;
   const curso=cursos.find(c=>c.id===id);if(!curso)return;
   document.querySelectorAll(".curso-card").forEach(c=>c.classList.toggle("selected",c.onclick?.toString().includes(id)));
-  const [tareasCurso,costosCurso0]=await Promise.all([
+  const [tareasCurso,costosCurso0,elCursoRows]=await Promise.all([
     sb(`curso_tareas?curso_id=eq.${id}&select=*&order=orden`),
-    sb(`curso_costos?curso_id=eq.${id}&select=*&order=orden`).catch(()=>[])
+    sb(`curso_costos?curso_id=eq.${id}&select=*&order=orden`).catch(()=>[]),
+    sb(`elearning_cursos?panel_curso_id=eq.${id}&select=elearning_id,synced_at&limit=1`).catch(()=>[])
   ]);
+  const elCurso=elCursoRows[0]||null;
   let costosCurso=costosCurso0;
   if(!costosCurso.length){
     try{
@@ -7514,9 +7516,10 @@ async function selectCurso(id){
           <button onclick="renombrarCurso('${id}')" style="background:none;border:none;color:var(--tx3);cursor:pointer;font-size:14px;padding:2px;flex-shrink:0" title="Cambiar nombre del curso">✎</button>
         </div>
         <div style="font-size:12px;color:var(--tx2);margin-top:4px">${curso.tipo||""} · ${curso.modalidad||""}${curso.duracion_horas?` · ${curso.duracion_horas}hs cátedra`:""}${curso.instructor_nombre?` · Instructor: ${esc(curso.instructor_nombre)}`:""}</div>
-        <div style="font-size:11px;color:var(--tx3);margin-top:3px">${curso.creado_por?`👤 Cargado por <strong style="color:var(--tx2)">${esc(curso.creado_por)}</strong>`:"👤 Sin registro de autor"}${curso.created_at?` · ${new Date(curso.created_at).toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit",year:"numeric"})}`:""}</div>
+        <div style="font-size:11px;color:var(--tx3);margin-top:3px">${curso.creado_por?`👤 Cargado por <strong style="color:var(--tx2)">${esc(curso.creado_por)}</strong>`:"👤 Sin registro de autor"}${curso.created_at?` · ${new Date(curso.created_at).toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit",year:"numeric"})}`:""}${elCurso?` · <span title="Sincronizado ${elCurso.synced_at?new Date(elCurso.synced_at).toLocaleString("es-AR"):""}" style="color:#3B82F6">🌐 En la plataforma (id ${esc(elCurso.elearning_id)})</span>`:""}</div>
       </div>
       <div style="display:flex;gap:6px">
+        ${(_instEsAdminUI()&&curso.linea_negocio!=="MSP / Convenio")?`<button class="btn" id="cd-btn-elearning-${id}" onclick="publicarCursoElearning('${id}')" title="Enviar los datos del curso a la plataforma e-learning (plataforma.metanoiasmx.com)">🌐 ${elCurso?"Actualizar en":"Publicar en"} e-learning</button>`:""}
         ${(document.body.classList.contains("rol-comunicaciones")||document.body.classList.contains("rol-logistica"))?"":`<button class="btn" onclick="offAbrir('${id}')" title="Exportar el curso a Word para editarlo sin conexión y volver a subirlo comparando los cambios">📴 Sin conexión</button>`}
         <button class="btn" onclick="abrirChatIAParaCurso('${id}','${esc(curso.nombre||"").replace(/'/g,"\\'")}')" title="Chatear con el agente de IA sobre este curso — lo que generes queda guardado acá">🤖 Colaborar con IA</button>
         <div style="position:relative;display:inline-block" id="estado-dd-wrap-${id}" onclick="event.stopPropagation()">
@@ -9777,6 +9780,36 @@ async function aprobarPublicacionCurso(id){
 
 async function delCurso(id){
   try{await sb(`cursos?id=eq.${id}`,{method:"DELETE"});cursos=cursos.filter(c=>c.id!==id);renderCursos();document.getElementById("curso-detail-container").innerHTML="";toast("Curso eliminado","ok");updateSideBadges();}catch(e){toast("Error","err")}
+}
+
+// Publicar/actualizar un curso en la plataforma e-learning (sync-elearning → publish_curso)
+async function publicarCursoElearning(id){
+  const curso=cursos.find(c=>c.id===id);if(!curso)return;
+  if(curso.linea_negocio==="MSP / Convenio"){toast("Los cursos del Programa MSP no se publican en la plataforma e-learning","err");return}
+  if(!curso.publicacion_aprobada){toast("El curso tiene que estar aprobado para publicar antes de mandarlo a la plataforma","err");return}
+  const btn=document.getElementById(`cd-btn-elearning-${id}`);
+  const txtOriginal=btn?btn.textContent:"";
+  if(btn){btn.disabled=true;btn.textContent="Enviando...";}
+  try{
+    const r=await fetch(`${SB}/functions/v1/sync-elearning`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},body:JSON.stringify({action:"publish_curso",curso:{
+      panel_id:id,
+      nombre:curso.nombre,
+      descripcion:curso.descripcion||"",
+      fecha_inicio:curso.fecha_inicio||null,
+      fecha_fin:curso.fecha_fin||null,
+      cupos_max:curso.cupos_max||null,
+      precio:curso.arancel||0,
+      estado:curso.estado||null
+    }})});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(j.error||`HTTP ${r.status}${r.status===404?" (la función sync-elearning no está actualizada)":""}`);
+    toast(`Curso publicado en la plataforma (id ${j.elearning_id})`,"ok");
+  }catch(e){
+    toast(`No se pudo publicar en la plataforma: ${e.message}`,"err");
+  }finally{
+    if(btn){btn.disabled=false;btn.textContent=txtOriginal;}
+    selectCurso(id);
+  }
 }
 
 // Validación de fecha 100% en JS (fin de semana / feriado / superposición) — reemplaza
