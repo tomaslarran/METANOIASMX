@@ -158,8 +158,8 @@ Deno.serve(async (req) => {
 
   const admin = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
   const { data: usuario } = await admin.from("usuarios").select("id,nombre,rol,estado").ilike("email", user.email).maybeSingle();
-  if (!usuario || usuario.rol !== "admin" || ["inactivo","suspendido"].includes(usuario.estado)) {
-    return json({ error: "insufficient_scope", error_description: "El conector Metanoia es solo para administradores del panel." }, 403);
+  if (!usuario || !["admin", "comunicaciones"].includes(usuario.rol) || ["inactivo","suspendido"].includes(usuario.estado)) {
+    return json({ error: "insufficient_scope", error_description: "El conector Metanoia es solo para administradores y el equipo de comunicaciones del panel." }, 403);
   }
 
   // Registro de cada consulta (no corta la respuesta si falla)
@@ -181,8 +181,178 @@ Deno.serve(async (req) => {
   const texto = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
   const error = (t: string) => ({ content: [{ type: "text" as const, text: t }], isError: true });
 
+  // ── Equipo de comunicaciones (redes): herramientas propias, sin SQL libre, sin finanzas ──
+  // Solo tocan mensajes_publico (chats del bot), publicaciones, agente_mejoras y cursos (lectura). Todo con el service role,
+  // con columnas fijas y filtros por parámetro: no se puede salir de esas tablas. La consulta libre (asistente_consulta) además
+  // exige rol admin en la base, así que tampoco se puede usar con el token de una usuaria de comunicaciones.
+  const COLS_MSG = "id,plataforma,from_id,from_name,mensaje,respuesta,estado,escalado,motivo_escalado,feedback,feedback_comentario,es_respuesta_manual,imagen_url,created_at";
+  const CONTEXTO_REDES = `# Metanoia SMX — conector para el equipo de comunicaciones
+Podés consultar las conversaciones que el bot de mensajes tiene con el público (WhatsApp, Instagram, Facebook), las publicaciones de redes con sus métricas, las reglas del agente y los cursos. No tenés acceso a finanzas ni a otras áreas.
+- Conversaciones: listar_conversaciones (filtros por plataforma, estado, texto, fecha) y ver_conversacion (el hilo completo de una persona).
+- Estados de un mensaje: respondido (lo contestó el bot), escalado (pasó al equipo), cerrado (terminado), pendiente (sin contestar), ignorado (autorrespuesta descartada).
+- Podés actuar: marcar_feedback (like / dislike a una respuesta del bot), comentar_feedback (qué debería haber dicho) y escalar_conversacion (pasa al equipo). El feedback con comentario alimenta las reglas que propone el agente cada semana.
+- No se envían mensajes al público desde acá: eso se hace desde el panel (Comunicaciones → Chats → Responder).
+- Publicaciones: listar_publicaciones (plataforma, fecha, likes, alcance, guardados, comentarios).
+- Presentá fechas dd/mm/aaaa. No inventes datos: todo sale de una consulta.`;
+
+  const servidorRedes = () => {
+    const server = new McpServer({ name: "metanoia-redes", version: "1.0.0" });
+    const fil = (n: number) => Math.min(Math.max(n, 1), 100);
+
+    server.registerTool("contexto_metanoia", {
+      description: "Explica qué se puede consultar y hacer con el conector del equipo de comunicaciones. Usala al empezar.",
+      inputSchema: z.object({}), annotations: { readOnlyHint: true },
+    }, async () => texto(CONTEXTO_REDES));
+
+    server.registerTool("listar_conversaciones", {
+      description: "Lista mensajes de las conversaciones del bot con el público (más nuevos primero), con filtros opcionales. Devuelve hasta 100 mensajes.",
+      inputSchema: z.object({
+        plataforma: z.enum(["whatsapp", "instagram", "facebook"]).optional(),
+        estado: z.enum(["respondido", "escalado", "cerrado", "pendiente", "ignorado"]).optional(),
+        solo_escaladas: z.boolean().optional().describe("true = solo conversaciones marcadas como escaladas"),
+        con_feedback: z.enum(["like", "dislike", "cualquiera", "sin_feedback"]).optional(),
+        buscar: z.string().max(80).optional().describe("Texto a buscar en el mensaje, la respuesta o el nombre"),
+        desde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Fecha AAAA-MM-DD"),
+        hasta: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        cantidad: z.number().int().min(1).max(100).default(30),
+      }),
+      annotations: { readOnlyHint: true },
+    }, async (a) => {
+      try {
+        let q = admin.from("mensajes_publico").select(COLS_MSG).order("created_at", { ascending: false }).limit(fil(a.cantidad ?? 30));
+        if (a.plataforma) q = q.eq("plataforma", a.plataforma);
+        if (a.estado) q = q.eq("estado", a.estado);
+        if (a.solo_escaladas) q = q.eq("escalado", true);
+        if (a.con_feedback === "like" || a.con_feedback === "dislike") q = q.eq("feedback", a.con_feedback);
+        if (a.con_feedback === "cualquiera") q = q.not("feedback", "is", null);
+        if (a.con_feedback === "sin_feedback") q = q.is("feedback", null);
+        if (a.desde) q = q.gte("created_at", a.desde);
+        if (a.hasta) q = q.lt("created_at", `${a.hasta}T23:59:59.999Z`);
+        if (a.buscar) {
+          const t = a.buscar.replace(/[%,()*]/g, " ").trim();
+          if (t) q = q.or(`mensaje.ilike.%${t}%,respuesta.ilike.%${t}%,from_name.ilike.%${t}%`);
+        }
+        const { data, error: e } = await q;
+        if (e) throw new Error(e.message);
+        await registrar("listar_conversaciones", JSON.stringify(a), data?.length ?? 0, null);
+        return texto(JSON.stringify(data || []));
+      } catch (e) { await registrar("listar_conversaciones", JSON.stringify(a), null, String((e as Error).message)); return error(`Error: ${(e as Error).message}`); }
+    });
+
+    server.registerTool("ver_conversacion", {
+      description: "Muestra el hilo completo de una persona (todos sus mensajes y respuestas, del más viejo al más nuevo). Usá from_id y plataforma de listar_conversaciones.",
+      inputSchema: z.object({ from_id: z.string().min(1).max(120), plataforma: z.enum(["whatsapp", "instagram", "facebook"]) }),
+      annotations: { readOnlyHint: true },
+    }, async ({ from_id, plataforma }) => {
+      try {
+        const { data, error: e } = await admin.from("mensajes_publico").select(COLS_MSG).eq("from_id", from_id).eq("plataforma", plataforma)
+          .order("created_at", { ascending: true }).limit(200);
+        if (e) throw new Error(e.message);
+        await registrar("ver_conversacion", `${plataforma}:${from_id}`, data?.length ?? 0, null);
+        if (!data?.length) return error("No hay mensajes de esa persona en esa plataforma.");
+        return texto(JSON.stringify(data));
+      } catch (e) { return error(`Error: ${(e as Error).message}`); }
+    });
+
+    server.registerTool("listar_publicaciones", {
+      description: "Lista publicaciones de redes con sus métricas (likes, alcance, guardados, comentarios), más recientes primero.",
+      inputSchema: z.object({
+        plataforma: z.string().max(30).optional(),
+        desde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Fecha AAAA-MM-DD"),
+        cantidad: z.number().int().min(1).max(100).default(30),
+      }),
+      annotations: { readOnlyHint: true },
+    }, async (a) => {
+      try {
+        let q = admin.from("publicaciones").select("*").order("fecha_publicacion", { ascending: false }).limit(fil(a.cantidad ?? 30));
+        if (a.plataforma) q = q.eq("plataforma", a.plataforma);
+        if (a.desde) q = q.gte("fecha_publicacion", a.desde);
+        const { data, error: e } = await q;
+        if (e) throw new Error(e.message);
+        await registrar("listar_publicaciones", JSON.stringify(a), data?.length ?? 0, null);
+        return texto(JSON.stringify(data || []));
+      } catch (e) { return error(`Error: ${(e as Error).message}`); }
+    });
+
+    server.registerTool("listar_reglas_agente", {
+      description: "Lista las reglas del agente de mensajes (agente_mejoras): aprobadas, pendientes o rechazadas.",
+      inputSchema: z.object({ estado: z.enum(["aprobada", "pendiente", "rechazada"]).optional() }),
+      annotations: { readOnlyHint: true },
+    }, async ({ estado }) => {
+      try {
+        let q = admin.from("agente_mejoras").select("id,regla,motivo,estado,feedback_count,created_at").order("created_at", { ascending: false }).limit(100);
+        if (estado) q = q.eq("estado", estado);
+        const { data, error: e } = await q;
+        if (e) throw new Error(e.message);
+        await registrar("listar_reglas_agente", estado ?? "todas", data?.length ?? 0, null);
+        return texto(JSON.stringify(data || []));
+      } catch (e) { return error(`Error: ${(e as Error).message}`); }
+    });
+
+    server.registerTool("listar_cursos", {
+      description: "Lista los cursos (nombre, estado, fechas, cupos, arancel, modalidad) para responder consultas del público. Solo datos generales.",
+      inputSchema: z.object({ estado: z.string().max(40).optional(), buscar: z.string().max(80).optional() }),
+      annotations: { readOnlyHint: true },
+    }, async ({ estado, buscar }) => {
+      try {
+        let q = admin.from("cursos").select("id,nombre,estado,modalidad,fecha_inicio,fecha_fin,duracion_horas,cupos_max,arancel,linea_negocio,publico_objetivo").order("fecha_inicio", { ascending: false }).limit(60);
+        if (estado) q = q.eq("estado", estado);
+        if (buscar) q = q.ilike("nombre", `%${buscar.replace(/[%,()*]/g, " ").trim()}%`);
+        const { data, error: e } = await q;
+        if (e) throw new Error(e.message);
+        await registrar("listar_cursos", JSON.stringify({ estado, buscar }), data?.length ?? 0, null);
+        return texto(JSON.stringify(data || []));
+      } catch (e) { return error(`Error: ${(e as Error).message}`); }
+    });
+
+    // ── Acciones: igual que los botones del panel (Chats) ──
+    server.registerTool("marcar_feedback", {
+      description: "Marca una respuesta del bot como buena (like) o a mejorar (dislike). Es lo mismo que el 👍 / 👎 del panel. Usá el id del mensaje de listar_conversaciones / ver_conversacion. Mostrale a la persona qué mensaje es antes de marcarlo.",
+      inputSchema: z.object({ id: z.string().uuid(), feedback: z.enum(["like", "dislike"]) }),
+    }, async ({ id, feedback }) => {
+      try {
+        const { data, error: e } = await admin.from("mensajes_publico").update({ feedback }).eq("id", id).select("id,from_name,plataforma,respuesta,feedback").maybeSingle();
+        if (e) throw new Error(e.message);
+        if (!data) return error("No encontré ese mensaje.");
+        await registrar("marcar_feedback", `${id}=${feedback}`, 1, null);
+        return texto(`Listo: respuesta a ${data.from_name || "(sin nombre)"} (${data.plataforma}) marcada como ${feedback === "like" ? "buena 👍" : "a mejorar 👎"}.`);
+      } catch (e) { await registrar("marcar_feedback", id, null, String((e as Error).message)); return error(`Error: ${(e as Error).message}`); }
+    });
+
+    server.registerTool("comentar_feedback", {
+      description: "Guarda un comentario sobre una respuesta del bot (qué debería haber dicho o por qué estuvo bien). Con comentario, el análisis semanal del agente puede proponer una regla nueva.",
+      inputSchema: z.object({ id: z.string().uuid(), comentario: z.string().min(2).max(600) }),
+    }, async ({ id, comentario }) => {
+      try {
+        const { data, error: e } = await admin.from("mensajes_publico").update({ feedback_comentario: comentario.trim() }).eq("id", id).select("id,from_name,plataforma").maybeSingle();
+        if (e) throw new Error(e.message);
+        if (!data) return error("No encontré ese mensaje.");
+        await registrar("comentar_feedback", id, 1, null);
+        return texto(`Comentario guardado en la respuesta a ${data.from_name || "(sin nombre)"} (${data.plataforma}).`);
+      } catch (e) { await registrar("comentar_feedback", id, null, String((e as Error).message)); return error(`Error: ${(e as Error).message}`); }
+    });
+
+    server.registerTool("escalar_conversacion", {
+      description: "Marca como escalada una conversación (pasa al equipo para que la atienda), igual que el botón 📤 Escalar del panel. Afecta a los mensajes de esa persona que figuran como respondidos. Confirmá con la persona cuál es la conversación antes de escalar.",
+      inputSchema: z.object({ from_id: z.string().min(1).max(120), plataforma: z.enum(["whatsapp", "instagram", "facebook"]), motivo: z.string().max(300).optional() }),
+    }, async ({ from_id, plataforma, motivo }) => {
+      try {
+        const cambios: Record<string, unknown> = { escalado: true, estado: "escalado" };
+        if (motivo?.trim()) cambios.motivo_escalado = `${motivo.trim()} (escalada por ${usuario.nombre} desde el conector)`;
+        const { data, error: e } = await admin.from("mensajes_publico").update(cambios).eq("from_id", from_id).eq("plataforma", plataforma).eq("estado", "respondido").select("id");
+        if (e) throw new Error(e.message);
+        await registrar("escalar_conversacion", `${plataforma}:${from_id}`, data?.length ?? 0, null);
+        if (!data?.length) return texto("No había mensajes en estado «respondido» de esa persona (puede que ya esté escalada o cerrada). No se cambió nada.");
+        return texto(`Conversación escalada: ${data.length} mensaje(s) pasaron a «escalado». El equipo la ve en Comunicaciones → Chats → Escaladas.`);
+      } catch (e) { await registrar("escalar_conversacion", from_id, null, String((e as Error).message)); return error(`Error: ${(e as Error).message}`); }
+    });
+
+    return server;
+  };
+
   // 3) Servidor MCP (uno nuevo por pedido: las funciones no guardan estado)
   const handler = createMcpHandler(() => {
+    if (usuario.rol !== "admin") return servidorRedes();
     const server = new McpServer({ name: "metanoia", version: "1.2.0" });
 
     server.registerTool(
