@@ -81,12 +81,12 @@ async function siguiente() {
   const { data: nivel } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
   if (nivel && nivel.nextLevel === "aal2" && nivel.currentLevel !== "aal2") { mostrar("paso-mfa"); return; }
 
-  // Solo administradores del panel
+  // Solo administradores y equipo de comunicaciones del panel
   const { data: u, error: eU } = await supabase.from("usuarios").select("nombre,rol,estado").ilike("email", session.user.email).maybeSingle();
   if (eU) { mostrar(null); $("btn-otra").classList.remove("hidden"); return aviso("No se pudo verificar tu usuario (" + session.user.email + "): " + eU.message, true); }
-  if (!u || u.rol !== "admin" || ["inactivo","suspendido"].includes(u.estado)) {
+  if (!u || !["admin","comunicaciones"].includes(u.rol) || ["inactivo","suspendido"].includes(u.estado)) {
     mostrar(null); $("btn-otra").classList.remove("hidden");
-    return aviso("Este conector es solo para administradores del panel. Ingresaste como " + session.user.email + ". Si es otra cuenta, tocá «Usar otra cuenta».", true);
+    return aviso("Este conector es solo para administradores y el equipo de comunicaciones del panel. Ingresaste como " + session.user.email + ". Si es otra cuenta, tocá «Usar otra cuenta».", true);
   }
 
   const { data, error } = await supabase.auth.oauth.getAuthorizationDetails(authId);
