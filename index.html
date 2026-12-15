@@ -1622,7 +1622,7 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
     </div>
     <select class="sel" id="a-fil-res" onchange="aFilRes=this.value;renderAlumnos()" style="max-width:240px"><option value="">Todas las residencias</option></select>
     <select class="sel" id="a-fil-inst" onchange="aFilInst=this.value;renderAlumnos()" style="max-width:240px"><option value="">Todas las instituciones</option></select>
-    <span id="a-fil-count" style="font-size:12px;color:var(--tx3);margin-left:4px"></span>
+    <button class="btn sm admin-only-el" onclick="cuitDniAbrir('alumnos')" title="Calcular el CUIT desde el DNI y confirmarlo en ARCA">🔎 CUIT desde DNI</button><span id="a-fil-count" style="font-size:12px;color:var(--tx3);margin-left:4px"></span>
   </div>
   <div id="alumnos-container"><div class="loading"><div class="loader"></div><div class="lt">Cargando alumnos...</div></div></div>
 </div>
@@ -1677,6 +1677,7 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
   <div class="pg-header">
     <div><div class="pg-title">Instructores</div><div class="pg-title-sub">Docentes y facilitadores de simulación</div></div>
     <div class="pg-header-actions">
+      <button class="btn admin-only-el" onclick="cuitDniAbrir('instructores')" title="Calcular el CUIT desde el DNI y confirmarlo en ARCA">🔎 CUIT desde DNI</button>
       <button class="btn admin-only-el" onclick="instAbrirInvitarPanel()" title="Crear el usuario del panel a los instructores (les llega un mail para entrar)">✉️ Invitar al panel</button>
       <button class="btn admin-only-el" id="inst-btn-plat" onclick="instAbrirEnvioPlataforma()" title="Dar de alta a los instructores en la plataforma e-learning">🌐 Enviar a la plataforma</button>
       <button class="btn pri inst-hide-instructor" onclick="openNewModal()">+ Nuevo instructor</button>
@@ -12766,6 +12767,116 @@ function _instPlatBadge(p){
 }
 const _instEsAdminUI=()=>!["rol-instructor","rol-comunicaciones","rol-logistica","rol-ministerio","rol-proveedor"].some(c=>document.body.classList.contains(c));
 let _instPlatSel=new Set();
+// ══ CUIT desde DNI (validado contra el padrón de ARCA) ══
+// El CUIT es la clave de todo el sistema. Para quien tiene DNI y no CUIT se calculan los candidatos (prefijo 20 hombre /
+// 27 mujer, más el 23 cuando el dígito verificador no da) y se confirman contra ARCA comparando el nombre. Nada se guarda
+// sin que el administrador lo tilde.
+let _cdTabla="alumnos",_cdFilas=[],_cdParar=false;
+function _cuitDV(b){const w=[5,4,3,2,7,6,5,4,3,2];let s=0;for(let i=0;i<10;i++)s+=(+b[i])*w[i];const r=s%11;return r===0?0:r===1?null:11-r}
+function _cuitCandidatos(dni){
+  const d=String(dni).replace(/\D/g,"").padStart(8,"0");const out=[];
+  for(const [pref,sexo] of [["20","M"],["27","F"]]){
+    let p=pref,dv=_cuitDV(p+d);
+    if(dv===null){p="23";dv=sexo==="M"?9:4}
+    out.push({cuit:p+d+dv,sexo});
+  }
+  return out;
+}
+const _cdNorm=s=>String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toUpperCase().replace(/[^A-Z ]/g," ").split(/\s+/).filter(Boolean);
+function _cdCoincide(per,razon){
+  const r=new Set(_cdNorm(razon));if(!r.size)return false;
+  const ap=_cdNorm(per.apellido).filter(t=>t.length>2),no=_cdNorm(per.nombre).filter(t=>t.length>2);
+  return ap.length>0&&ap.every(t=>r.has(t))&&(no.length===0||no.some(t=>r.has(t)));
+}
+function cuitDniAbrir(tabla){
+  if(typeof _instEsAdminUI==="function"&&!_instEsAdminUI()){toast("Solo administradores","err");return}
+  _cdTabla=tabla;_cdParar=false;
+  const lista=(tabla==="alumnos"?alumnos:instructores);
+  _cdFilas=lista.filter(x=>/^\d{7,8}$/.test(String(x.dni||"").replace(/\D/g,""))&&!String(x.cuit||"").trim())
+    .map(x=>({p:x,cands:_cuitCandidatos(x.dni),estado:"pend",sel:false,hall:null}));
+  let m=document.getElementById("modal-cuitdni");
+  if(!m){
+    m=document.createElement("div");m.className="mov";m.id="modal-cuitdni";
+    m.onclick=e=>{if(e.target===m)closeModal("modal-cuitdni")};
+    m.innerHTML=`<div class="modal" style="max-width:860px;width:96vw"><div class="mt" id="cd-titulo">🔎 Completar CUIT desde el DNI</div>
+      <div style="font-size:12px;color:var(--tx2);margin-bottom:10px;line-height:1.5">Se calcula el CUIT posible de cada persona (hombre / mujer) y se confirma en el padrón de ARCA comparando el apellido y el nombre. Solo queda tildado lo que ARCA confirma sin dudas; lo demás lo revisás vos. Se guarda a 11 dígitos, sin guiones.</div>
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap">
+        <button class="btn pri" id="cd-btn-buscar" onclick="cuitDniBuscar()">Buscar en ARCA</button>
+        <button class="btn sm" onclick="_cdParar=true">Detener</button>
+        <select class="mini-sel" id="cd-filtro" onchange="_cdRender()"><option value="">Todos</option><option value="ok">✅ Confirmados</option><option value="rev">⚠️ A revisar</option><option value="no">❌ No encontrados</option></select>
+        <span id="cd-prog" style="font-size:12px;color:var(--tx3)"></span>
+      </div>
+      <div id="cd-lista" style="max-height:50vh;overflow:auto;border:1px solid var(--b);border-radius:8px"></div>
+      <div id="cd-msg" style="font-size:12px;margin-top:8px"></div>
+      <div class="ma"><button class="bc" onclick="closeModal('modal-cuitdni')">Cerrar</button><button class="bk" id="cd-btn-guardar" onclick="cuitDniGuardar()">Guardar CUIT tildados</button></div></div>`;
+    document.body.appendChild(m);
+  }
+  document.getElementById("cd-titulo").textContent="🔎 Completar CUIT desde el DNI — "+(tabla==="alumnos"?"alumnos":"instructores");
+  document.getElementById("cd-msg").textContent="";document.getElementById("cd-prog").textContent=_cdFilas.length+" con DNI y sin CUIT";
+  document.getElementById("cd-filtro").value="";
+  _cdRender();openModal("modal-cuitdni");
+}
+function _cdRender(){
+  const el=document.getElementById("cd-lista");if(!el)return;
+  const f=document.getElementById("cd-filtro").value;
+  const vis=_cdFilas.filter(r=>!f||(f==="ok"&&r.estado==="ok")||(f==="rev"&&r.estado==="rev")||(f==="no"&&r.estado==="no"));
+  const badge={pend:'<span style="color:var(--tx3)">sin buscar</span>',ok:'<span style="color:var(--green,#10B981)">✅ confirmado</span>',rev:'<span style="color:var(--amber,#F59E0B)">⚠️ revisar</span>',no:'<span style="color:var(--red,#EF4444)">❌ no está</span>'};
+  el.innerHTML=vis.length?`<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="text-align:left;color:var(--tx3)"><th style="padding:6px 8px"></th><th>Persona</th><th>DNI</th><th>CUIT</th><th>En ARCA</th><th>Estado</th></tr></thead><tbody>${vis.map((r,i)=>{
+    const h=r.hall;const idx=_cdFilas.indexOf(r);
+    return `<tr style="border-top:1px solid var(--b)"><td style="padding:6px 8px"><input type="checkbox" ${r.sel?"checked":""} ${h?"":"disabled"} onchange="_cdFilas[${idx}].sel=this.checked"></td>
+      <td>${esc(`${r.p.apellido||""}, ${r.p.nombre||""}`)}</td><td>${esc(r.p.dni)}</td>
+      <td>${h?esc(h.cuit):'<span style="color:var(--tx3)">—</span>'}</td><td>${h?esc(h.razon||""):""}</td><td>${badge[r.estado]}</td></tr>`}).join("")}</tbody></table>`:'<div style="padding:14px;color:var(--tx3);font-size:12px">Nada para mostrar.</div>';
+}
+async function cuitDniBuscar(){
+  const btn=document.getElementById("cd-btn-buscar"),prog=document.getElementById("cd-prog"),msg=document.getElementById("cd-msg");
+  const pend=_cdFilas.filter(r=>r.estado==="pend");if(!pend.length){msg.textContent="Ya está todo consultado.";return}
+  btn.disabled=true;_cdParar=false;msg.style.color="var(--tx3)";msg.textContent="";
+  let hechos=0;
+  try{
+    for(let i=0;i<pend.length&&!_cdParar;i+=5){
+      const lote=pend.slice(i,i+5);
+      const cuits=[...new Set(lote.flatMap(r=>r.cands.map(c=>c.cuit)))];
+      const rs=await fetch(`${SB}/functions/v1/arca-padron`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},body:JSON.stringify({cuits})});
+      const d=await rs.json().catch(()=>({}));
+      if(rs.status===404||(!rs.ok&&!d.error))throw new Error("La función arca-padron no está desplegada en Supabase.");
+      if(!rs.ok)throw new Error(d.error||"Error al consultar ARCA");
+      const res=d.resultados||(cuits.length===1?{[cuits[0]]:d}:{});
+      for(const r of lote){
+        const enArca=r.cands.map(c=>({cuit:c.cuit,razon:(res[c.cuit]||{}).razon_social||"",ok:(res[c.cuit]||{}).ok===true,tipo:(res[c.cuit]||{}).tipo_persona||""})).filter(x=>x.ok);
+        const coin=enArca.filter(x=>_cdCoincide(r.p,x.razon));
+        if(coin.length===1){r.estado="ok";r.hall=coin[0];r.sel=true}
+        else if(enArca.length){r.estado="rev";r.hall=coin[0]||enArca[0];r.sel=false}
+        else{r.estado="no";r.hall=null}
+        hechos++;
+      }
+      prog.textContent=`Consultadas ${hechos} de ${pend.length}`;_cdRender();
+    }
+    msg.style.color="var(--tx3)";
+    const ok=_cdFilas.filter(r=>r.estado==="ok").length,rev=_cdFilas.filter(r=>r.estado==="rev").length,no=_cdFilas.filter(r=>r.estado==="no").length;
+    msg.textContent=`${_cdParar?"Detenido. ":""}✅ ${ok} confirmados · ⚠️ ${rev} a revisar · ❌ ${no} sin CUIT en ARCA.`;
+  }catch(e){msg.style.color="var(--red,#EF4444)";msg.textContent=e.message}
+  finally{btn.disabled=false}
+}
+async function cuitDniGuardar(){
+  const sel=_cdFilas.filter(r=>r.sel&&r.hall);const msg=document.getElementById("cd-msg");
+  if(!sel.length){msg.style.color="var(--red,#EF4444)";msg.textContent="No hay nada tildado.";return}
+  // un mismo CUIT no puede quedar en dos personas
+  const vistos=new Set();const dup=sel.filter(r=>{if(vistos.has(r.hall.cuit))return true;vistos.add(r.hall.cuit);return false});
+  if(dup.length){msg.style.color="var(--red,#EF4444)";msg.textContent="Hay CUIT repetidos entre las tildadas: "+dup.map(r=>r.p.apellido).join(", ");return}
+  if(!confirm(`¿Guardar el CUIT de ${sel.length} persona${sel.length===1?"":"s"}?`))return;
+  const btn=document.getElementById("cd-btn-guardar");btn.disabled=true;let ok=0,err=0;
+  for(const r of sel){
+    try{await sb(`${_cdTabla}?id=eq.${r.p.id}`,{method:"PATCH",body:JSON.stringify({cuit:r.hall.cuit})});r.p.cuit=r.hall.cuit;r.estado="guardado";r.sel=false;ok++}
+    catch(e){err++}
+  }
+  _cdFilas=_cdFilas.filter(r=>r.estado!=="guardado");
+  btn.disabled=false;msg.style.color=err?"var(--amber,#F59E0B)":"var(--green,#10B981)";
+  msg.textContent=`✓ Guardados ${ok}${err?` · con error ${err}`:""}.`;
+  _cdRender();
+  if(_cdTabla==="alumnos"&&typeof renderAlumnos==="function")renderAlumnos();
+  if(_cdTabla==="instructores"&&typeof renderInstructores==="function")renderInstructores();
+}
+
 function instAbrirEnvioPlataforma(){
   if(!_instEsAdminUI()){toast("Solo los administradores pueden enviar instructores a la plataforma","err");return}
   // Preselección: activos, con email, que todavía no estén en la plataforma (o que dieron error)
