@@ -1091,7 +1091,7 @@ UPDATE cursos SET certificados_aprobados = true WHERE certificados_aprobados IS 
 **⚠️ Hallazgo importante durante la implementación:** `check-alertas-pagos` (función existente) tiene el soporte de `CRON_SECRET` en el código pero **nunca tuvo un disparador automático real** — ni pg_cron, ni GitHub Action, ni tarea programada. Hoy solo se ejecuta si alguien aprieta el botón manual del panel. Para que "semanal" sea real acá, se agrega `pg_cron` + `pg_net` (ver SQL abajo) — es la primera vez que este proyecto tiene un cron real corriendo del lado de Supabase.
 
 **Secret agregado en Supabase → Edge Functions → Secrets:**
-- `CRON_SECRET` = `8c41426e297656f051a3a69cf07fbab32ff734694890b1fd8533631399940187`
+- `CRON_SECRET` = `<valor guardado en Supabase → Edge Functions → Secrets; NO escribirlo en este archivo, el repositorio es público>`
   (ya existe `TAVILY_API_KEY` de agente-comunicaciones, se reutiliza)
 
 **SQL corrido (9 Sep 2026)** — tabla creada, extensiones `pg_cron`/`pg_net` activadas, job `agente-promociones-semanal` registrado (id 5, corre lunes 09:00 hora Salta):
@@ -1126,7 +1126,7 @@ SELECT cron.schedule(
   $$
   SELECT net.http_post(
     url := 'https://jppxmdvddvbsvymogvcp.supabase.co/functions/v1/agente-promociones',
-    headers := jsonb_build_object('Content-Type','application/json','x-cron-secret','8c41426e297656f051a3a69cf07fbab32ff734694890b1fd8533631399940187'),
+    headers := jsonb_build_object('Content-Type','application/json','x-cron-secret','<valor guardado en Supabase → Edge Functions → Secrets; NO escribirlo en este archivo, el repositorio es público>'),
     body := '{}'::jsonb
   );
   $$

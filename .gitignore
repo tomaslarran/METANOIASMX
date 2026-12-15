@@ -36,3 +36,7 @@ Thumbs.db
 deno.lock
 agents/agent_ids.env
 remitos_firmados/
+
+# Configuración local de Claude Code (permisos por computadora, no se versiona)
+.claude/settings.local.json
+auditoria_seguridad_*.md
