@@ -127,3 +127,21 @@
 - **Cada tarea de Agustín se prueba con un caso real chico** y el panel abierto, mirando la pestaña «Eventos» de la pantalla E-learning.
 - Una tarea se da por cerrada cuando el panel registró el evento y el dato quedó bien en su ficha.
 - Antes de cualquier factura real, la primera se emite con un monto simbólico y se verifica con el código QR en el sitio de ARCA.
+
+---
+
+## 6. Seguridad — alcance de la revisión (de las dos partes)
+
+**De nuestro lado (panel)** ya hicimos una auditoría interna. Hoy se corrigen los hallazgos más urgentes. Quedan para revisar en conjunto los puntos de la lista de abajo que tocan a las dos plataformas.
+
+**Pedido a Agustín: revisar la plataforma en estos puntos y devolvernos un breve informe.**
+
+1. **Autenticación del webhook:** el secreto se compara en tiempo constante, falla cerrado si falta, y se rota al menos cada 6 meses. Hoy se rota ahora.
+2. **Tokens de API:** uno solo de lectura y otro de escritura, con vencimiento, guardados fuera del repositorio. Ningún secreto en el código ni en el historial de git.
+3. **Permisos por rol:** alumno, instructor, administrador y Ministerio (solo lectura). Comprobar con un usuario de cada rol que no puede ver pagos, facturas ni datos de otros usuarios.
+4. **Datos personales:** CUIT, email, teléfono y condición fiscal solo accesibles para quien corresponde; nada de datos personales en URLs ni en logs.
+5. **Archivos (videos, PDF, certificados):** privados, con enlaces temporales firmados; videos solo como link a YouTube (no público si el contenido es de pago).
+6. **Límite de intentos** en el login y en la API (protección contra fuerza bruta y abuso).
+7. **Registro de accesos y cambios** (quién entró y qué modificó), y copias de seguridad probadas.
+8. **Antes de sumar un centro nuevo (La Plata):** que cada centro vea solo sus datos (separación por organización) y una prueba de penetración básica.
+9. **Dependencias:** Laravel, Livewire y paquetes actualizados, y HTTPS forzado con cabeceras de seguridad.
