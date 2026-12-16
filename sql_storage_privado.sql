@@ -1,6 +1,7 @@
 -- ════════════════════════════════════════════════════════════════════════════
 -- Archivos privados en Storage (16 Dic 2026)
--- Buckets: Facturas, impuestos-vep, curso-archivos, mensajes-media  (+ limpieza de reuniones-audio)
+-- Buckets: Facturas, impuestos-vep, curso-archivos, mensajes-media, firmas-instructores, certificados
+-- (+ limpieza de reuniones-audio)
 --
 -- ORDEN (no saltear pasos):
 --   1. Publicar el panel nuevo (git push) y redeployar `leer-factura` y `leer-prestamo`.
@@ -45,6 +46,44 @@ CREATE POLICY "instructor solo archivos de cursos" ON storage.objects AS RESTRIC
                      WHERE lower(trim(u.email)) = lower(trim(auth.jwt() ->> 'email')) LIMIT 1), false)
   );
 
+-- Firmas de instructores: las ve un admin, o un instructor solo si es la suya o la de un co-instructor de alguno de sus cursos
+-- (el diploma las dibuja). Cualquier otro rol (comunicaciones, logística, ministerio) no las ve. El archivo se llama <id del instructor>.png
+CREATE OR REPLACE FUNCTION public.puede_ver_firma(obj text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT CASE
+    WHEN EXISTS (SELECT 1 FROM usuarios u WHERE lower(trim(u.email)) = lower(trim(auth.jwt() ->> 'email')) AND u.rol = 'admin') THEN true
+    WHEN EXISTS (SELECT 1 FROM usuarios u WHERE lower(trim(u.email)) = lower(trim(auth.jwt() ->> 'email')) AND u.rol = 'instructor') THEN
+      EXISTS (
+        SELECT 1 FROM instructores i
+        WHERE i.id::text || '.png' = obj
+          AND (
+            lower(trim(i.email)) = lower(trim(auth.jwt() ->> 'email'))
+            OR EXISTS (
+              SELECT 1 FROM curso_instructores ci
+              JOIN curso_instructores mio ON mio.curso_id = ci.curso_id
+              JOIN instructores yo ON yo.id = mio.instructor_id
+              WHERE ci.instructor_id = i.id AND lower(trim(yo.email)) = lower(trim(auth.jwt() ->> 'email'))
+            )
+          )
+      )
+    ELSE false
+  END
+$$;
+GRANT EXECUTE ON FUNCTION public.puede_ver_firma(text) TO authenticated;
+
+DROP POLICY IF EXISTS "lectura firmas autorizadas" ON storage.objects;
+CREATE POLICY "lectura firmas autorizadas" ON storage.objects
+  FOR SELECT TO authenticated
+  USING (bucket_id = 'firmas-instructores' AND public.puede_ver_firma(name));
+
+-- Certificados: el bucket no lo usa ningún flujo actual (el diploma se arma en el navegador y se manda como adjunto por mail).
+-- Se cierra la lectura pública; lo ve solo un admin si hubiera algo guardado.
+DROP POLICY IF EXISTS "certificados select public" ON storage.objects;
+DROP POLICY IF EXISTS "lectura admin certificados" ON storage.objects;
+CREATE POLICY "lectura admin certificados" ON storage.objects
+  FOR SELECT TO authenticated
+  USING (bucket_id = 'certificados' AND public.es_admin_panel());
+
 -- Bucket de audios de reuniones: estaba vacío y permitía SUBIR y LEER sin sesión (no se usa: los audios van a
 -- AssemblyAI). Se cierran las dos políticas abiertas y se pasa a privado.
 DROP POLICY IF EXISTS "read_audio" ON storage.objects;
@@ -52,13 +91,15 @@ DROP POLICY IF EXISTS "upload_audio" ON storage.objects;
 UPDATE storage.buckets SET public = false WHERE id = 'reuniones-audio';
 
 -- ── PASO B: pasar los buckets a privados (correr SOLO después de probar el paso A) ──
--- UPDATE storage.buckets SET public = false WHERE id IN ('Facturas','impuestos-vep','curso-archivos','mensajes-media');
+-- UPDATE storage.buckets SET public = false WHERE id IN ('Facturas','impuestos-vep','curso-archivos','mensajes-media','firmas-instructores','certificados');
 
--- Control (debe mostrar public = false en los cuatro tras el paso B):
+-- Control (debe mostrar public = false en los seis tras el paso B):
 -- SELECT id, public FROM storage.buckets ORDER BY id;
 
 -- ── DESHACER el paso B (si algo falla, vuelve a como estaba) ──
--- UPDATE storage.buckets SET public = true WHERE id IN ('Facturas','impuestos-vep','curso-archivos','mensajes-media');
+-- UPDATE storage.buckets SET public = true WHERE id IN ('Facturas','impuestos-vep','curso-archivos','mensajes-media','firmas-instructores','certificados');
 
--- Nota: el bucket `certificados` sigue público a propósito (el QR del certificado lleva a esa URL) y
--- `firmas-instructores` también (las firmas se dibujan en el diploma). Revisarlos aparte si se quiere cerrarlos.
+-- Firma de Mario: está como archivo `firma-mario.png` dentro del repositorio público (cualquiera puede bajarla de la URL del panel
+-- o del historial de git). Subirla al bucket privado como `firmas-instructores/ceo-mario.png` (Supabase → Storage → firmas-instructores →
+-- Upload): el panel ya la busca ahí primero. Después se puede sacar del repositorio (el historial de git la conserva: si importa,
+-- hay que considerarla expuesta y evaluar rehacerla).

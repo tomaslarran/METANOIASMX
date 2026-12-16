@@ -7967,6 +7967,15 @@ async function eliminarFirmanteCurso(firmId,cursoId){
   }catch(e){toast("Error: "+e.message,"err");}
 }
 
+// Firma de Mario: se lee del bucket privado (firmas-instructores/ceo-mario.png); si todavía no está subida, usa el archivo del repositorio.
+let _firmaMarioCache=null;
+async function _firmaMarioDataUrl(){
+  if(_firmaMarioCache)return _firmaMarioCache;
+  const aDataUrl=async(u)=>{const r=await fetch(u);if(!r.ok)throw new Error("HTTP "+r.status);const b=await r.blob();return await new Promise(res=>{const rd=new FileReader();rd.onload=()=>res(rd.result);rd.readAsDataURL(b);});};
+  try{_firmaMarioCache=await aDataUrl(await urlFirmada("ceo-mario.png","firmas-instructores"));return _firmaMarioCache;}catch(e){}
+  try{_firmaMarioCache=await aDataUrl("./firma-mario.png");return _firmaMarioCache;}catch(e){}
+  return "";
+}
 // Carga firmantes del curso como dataURLs listos para el canvas + agrega Mario al final
 async function _fetchFirmantesConFirma(cursoId){
   const curso=cursos.find(c=>c.id===cursoId)||{};
@@ -7978,7 +7987,7 @@ async function _fetchFirmantesConFirma(cursoId){
     for(const f of list){
       let firmaDataUrl="";
       if(f.firma_url){
-        try{const r=await fetch(f.firma_url);if(r.ok){const b=await r.blob();firmaDataUrl=await new Promise(res=>{const rd=new FileReader();rd.onload=()=>res(rd.result);rd.readAsDataURL(b);});}}catch(e){}
+        try{const r=await fetch(await urlFirmada(f.firma_url,'firmas-instructores'));if(r.ok){const b=await r.blob();firmaDataUrl=await new Promise(res=>{const rd=new FileReader();rd.onload=()=>res(rd.result);rd.readAsDataURL(b);});}}catch(e){}
       }
       firmantes.push({nombre:f.nombre,titulo:f.titulo,firmaDataUrl});
     }
@@ -7995,7 +8004,7 @@ async function _fetchFirmantesConFirma(cursoId){
         const genero=ins.genero||"";
         const prefijo=genero==="F"?"Dra. ":genero==="M"?"Dr. ":"";
         let firmaDataUrl="";
-        if(ins.firma_url){try{const r=await fetch(ins.firma_url);if(r.ok){const b=await r.blob();firmaDataUrl=await new Promise(res=>{const rd=new FileReader();rd.onload=()=>res(rd.result);rd.readAsDataURL(b);});}}catch(e){}}
+        if(ins.firma_url){try{const r=await fetch(await urlFirmada(ins.firma_url,'firmas-instructores'));if(r.ok){const b=await r.blob();firmaDataUrl=await new Promise(res=>{const rd=new FileReader();rd.onload=()=>res(rd.result);rd.readAsDataURL(b);});}}catch(e){}}
         firmantes.push({nombre:prefijo+nombre,titulo:"COORDINADOR",firmaDataUrl});
       }
     }catch(e){}
@@ -8003,7 +8012,7 @@ async function _fetchFirmantesConFirma(cursoId){
 
   // Mario siempre al final
   let marioFirma="";
-  try{const r=await fetch("./firma-mario.png");if(r.ok){const b=await r.blob();marioFirma=await new Promise(res=>{const rd=new FileReader();rd.onload=()=>res(rd.result);rd.readAsDataURL(b);});}}catch(e){}
+  marioFirma=await _firmaMarioDataUrl();
   firmantes.push({nombre:"Mario Larrán",titulo:"CEO Metanoia",firmaDataUrl:marioFirma});
 
   return firmantes;
@@ -9251,7 +9260,7 @@ async function diplomaCanvasBase64(datos){
         ctx.fillText("MARIO LARRÁN",s(2230),s(2270));
         ctx.font=`${s(28)}px Arial,sans-serif`;
         ctx.fillText("CEO METANOIA",s(2230),s(2312));
-        await dibujarFirmaOpt("./firma-mario.png",2230,2205);
+        await dibujarFirmaOpt(await _firmaMarioDataUrl()||"./firma-mario.png",2230,2205);
       }
 
       if(datos.numero){
@@ -27048,7 +27057,7 @@ async function abrirMiFirma(){
   const actualWrap=document.getElementById("mifirma-actual-wrap");
   const actualImg=document.getElementById("mifirma-actual-img");
   if(_miInstructorRow?.firma_url){
-    actualImg.src=_miInstructorRow.firma_url;
+    urlFirmada(_miInstructorRow.firma_url,'firmas-instructores').then(u=>{actualImg.src=u;});
     actualWrap.style.display="";
   }else{
     actualWrap.style.display="none";
