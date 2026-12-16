@@ -2664,3 +2664,11 @@ Los commits `6314e63` (botón ✉️ Reenviar comprobante de pago + aviso claro 
 - **Primero relevar en esa PC:** (1) si los sonidos son archivos sueltos (`.wav`/`.mp3`) o están en una base interna del programa; (2) qué sonidos trae y cómo se llaman (corazón normal, S3, soplos, sibilancias, crepitantes, ruidos respiratorios); (3) peso total; (4) si el software tiene opción de exportar. Si la base está protegida o cifrada, revisar la licencia o consultar al proveedor antes de sacarla.
 - **Lo que falta construir (Claude), una vez que se sepa el formato:** crear el bucket `auscultacion` en Supabase; una pantalla admin para subir los sonidos y asignarlos a cada tipo; reemplazar la síntesis Web Audio de `_toggleSonidoEsc` por `fetch + decodeAudioData + loop` (mismo botón y volumen). Ver «Pendiente — Sonidos reales (Opción A)».
 - **Pasar la lista de nombres de archivos** para armar la correspondencia sonido ↔ escenario.
+
+### 🔐 Archivos privados en Storage — paso 1 hecho (16 Dic 2026, v199)
+- **Panel:** los archivos de Facturas, VEP, cursos y las imágenes de chats se abren con **URL firmada de 1 hora** (`urlFirmada`, `abrirArchivo`, `<img data-sto>` con hidratación automática). Si el bucket todavía es público, o la firma falla, usa la URL de siempre: **funciona igual con los dos estados**.
+- **Funciones `leer-factura` y `leer-prestamo`** (**redeployar**): si reciben una URL de uno de esos 4 buckets piden una firmada con permisos de servidor (solo esa lista; nunca extractos ni balances).
+- **SQL: `sql_storage_privado.sql`**, en dos pasos: **A** (permisos de lectura para firmar, restrictivas para `ministerio` e `instructor`, y cierre de `reuniones-audio`, que dejaba **subir y leer sin sesión**) y **B** (pasar los 4 buckets a privados, con «deshacer»). Correr A, probar, recién ahí B.
+- **Quedan públicos a propósito:** `certificados` (el QR lleva a esa URL) y `firmas-instructores` (se dibujan en el diploma).
+- **Pendiente:** probar con un usuario de cada rol; limitar `panel_errores` (INSERT sin sesión); rotar `ELEARNING_WEBHOOK_SECRET` y la clave de AssemblyAI.
+- **Documento para Agustín** (`spec_integracion_responsabilidades.md`): sumada la sección 1.6 (A24–A30) con los cambios que surgieron de las reuniones del 10 al 15/12.

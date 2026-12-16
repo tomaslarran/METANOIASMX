@@ -5629,6 +5629,61 @@ async function sbRefreshToken(){
   }catch(_){return false;}
 }
 
+// ── Archivos en Storage: buckets privados + URL firmada al momento de abrir ──
+// Los archivos de Facturas, VEP, cursos y mensajes se guardan como URL pública o como ruta. Para abrirlos se pide una
+// URL firmada de 1 hora con la sesión del usuario; si el bucket todavía es público (o el firmado falla) se usa la URL original.
+const _urlFirmadaCache={};
+function _parseStorageUrl(u){
+  const m=String(u||"").match(/\/storage\/v1\/object\/(?:public\/|authenticated\/|sign\/)?([^\/?]+)\/([^?]+)/);
+  return m?{bucket:decodeURIComponent(m[1]),path:decodeURIComponent(m[2])}:null;
+}
+async function urlFirmada(u,bucketPorDefecto){
+  if(!u)return u;
+  let p=_parseStorageUrl(u);
+  if(!p&&bucketPorDefecto&&!/^https?:/i.test(String(u)))p={bucket:bucketPorDefecto,path:String(u)};
+  if(!p)return u; // link externo (YouTube, etc.)
+  const k=p.bucket+"/"+p.path,c=_urlFirmadaCache[k];
+  if(c&&c.vence>Date.now())return c.url;
+  const ruta=p.path.split("/").map(encodeURIComponent).join("/");
+  const llamar=()=>fetch(`${SB}/storage/v1/object/sign/${encodeURIComponent(p.bucket)}/${ruta}`,{method:"POST",headers:{"apikey":KEY,"Authorization":`Bearer ${authToken||KEY}`,"Content-Type":"application/json"},body:JSON.stringify({expiresIn:3600})});
+  try{
+    let r=await llamar();
+    if((r.status===400||r.status===401||r.status===403)&&await sbRefreshToken())r=await llamar();
+    if(!r.ok)throw new Error("firma "+r.status);
+    const d=await r.json();
+    const rel=d.signedURL||d.signedUrl||"";
+    if(!rel)throw new Error("sin signedURL");
+    const url=/^https?:/i.test(rel)?rel:`${SB}${rel.startsWith("/storage/v1")?"":"/storage/v1"}${rel}`;
+    _urlFirmadaCache[k]={url,vence:Date.now()+50*60*1000};
+    return url;
+  }catch(e){
+    console.warn("urlFirmada:",e.message||e);
+    return p.path&&!/^https?:/i.test(String(u))?`${SB}/storage/v1/object/public/${encodeURIComponent(p.bucket)}/${ruta}`:u;
+  }
+}
+// Abre un archivo en otra pestaña (se abre la ventana en el clic para que el navegador no la bloquee).
+async function abrirArchivo(u,bucketPorDefecto){
+  if(!u)return;
+  const w=window.open("","_blank");
+  const f=await urlFirmada(u,bucketPorDefecto);
+  if(w)w.location.href=f;else window.open(f,"_blank");
+}
+// Imágenes privadas: <img data-sto="URL o ruta" data-bucket="..."> se completan solas al aparecer en la página.
+async function _hidratarImgSto(img){
+  const o=img.getAttribute("data-sto");
+  if(!o||img.getAttribute("data-sto-ok"))return;
+  img.setAttribute("data-sto-ok","1");
+  img.src=await urlFirmada(o,img.getAttribute("data-bucket")||undefined);
+}
+function _hidratarImgsEn(n){
+  if(!n||n.nodeType!==1)return;
+  if(n.matches&&n.matches("img[data-sto]"))_hidratarImgSto(n);
+  n.querySelectorAll&&n.querySelectorAll("img[data-sto]").forEach(_hidratarImgSto);
+}
+document.addEventListener("DOMContentLoaded",()=>{
+  new MutationObserver(ms=>ms.forEach(m=>m.addedNodes.forEach(_hidratarImgsEn))).observe(document.body,{childList:true,subtree:true});
+});
+
 // Helper para llamadas a Edge Functions con auto-refresh de token
 async function fetchEdge(fnName,body,retry=1){
   const token=authToken||KEY;
@@ -10285,7 +10340,7 @@ async function loadCursoArchivos(cursoId){
           const date=f.created_at?new Date(f.created_at).toLocaleDateString("es-AR"):"";
           html+=`<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--b)">
             <div style="flex:1;min-width:0;overflow:hidden">
-              <a href="${url}" target="_blank" style="color:var(--pu);font-size:13px;font-weight:500;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block">${esc(f.nombre)}</a>
+              <a href="#" onclick="abrirArchivo('${url.replace(/'/g,"\\'")}','curso-archivos');return false" style="color:var(--pu);font-size:13px;font-weight:500;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block">${esc(f.nombre)}</a>
               <div style="font-size:10px;color:var(--tx3)">${date}${kb?" · "+kb:""}${f.generado_ia?" · 🤖 IA":""}</div>
             </div>
             <button class="btn-icon" onclick="deleteCursoArchivo('${f.id}','${f.storage_path.replace(/'/g,"\\'")}','${cursoId}')" title="Eliminar"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>
@@ -11282,7 +11337,7 @@ async function _cargarArchivosCursoComoContexto(cursoId){
       if(!isDocx&&!isXlsx&&!isPdf&&!isImg&&!isTxt){saltados++;continue;}
       if(f.size_bytes&&f.size_bytes>MAX_MB*1024*1024){saltados++;continue;}
       try{
-        const resp=await fetch(`${STO}/${f.storage_path}`);
+        const resp=await fetch(await urlFirmada(f.storage_path,"curso-archivos"));
         if(!resp.ok){saltados++;continue;}
         const blob=await resp.blob();
         let tipo,base64;
@@ -26641,7 +26696,7 @@ function renderPortalComprobantes(data){
         <div style="font-size:14px;font-weight:700;color:var(--tx)">${total}</div>
       </div>
       <div style="display:flex;flex-direction:column;gap:4px;flex-shrink:0">
-        ${c.archivo_url?`<button onclick="window.open('${c.archivo_url}','_blank')" style="background:none;border:1px solid var(--b);border-radius:5px;color:var(--tx3);font-size:11px;padding:4px 8px;cursor:pointer" title="Ver archivo">👁</button>`:""}
+        ${c.archivo_url?`<button onclick="abrirArchivo('${c.archivo_url}','Facturas')" style="background:none;border:1px solid var(--b);border-radius:5px;color:var(--tx3);font-size:11px;padding:4px 8px;cursor:pointer" title="Ver archivo">👁</button>`:""}
         ${canEdit?`<button onclick='openPortalFactura(${JSON.stringify(c).replace(/'/g,"&#39;")})' style="background:none;border:1px solid var(--b);border-radius:5px;color:var(--tx3);font-size:11px;padding:4px 8px;cursor:pointer" title="Editar">✎</button>`:""}
         ${canEdit?`<button onclick="deletePortalFactura('${c.id}')" style="background:none;border:1px solid rgba(239,68,68,.4);border-radius:5px;color:#f87171;font-size:11px;padding:4px 8px;cursor:pointer" title="Eliminar">🗑</button>`:""}
       </div>
@@ -28560,7 +28615,7 @@ function renderVEPs(){
             ${v.estado!=="pagado"?`<button onclick="generarOPdesdeVEP('${v.id}')" style="font-size:11px;padding:3px 8px;background:rgba(59,130,246,.12);border:1px solid rgba(59,130,246,.3);color:#3B82F6;border-radius:6px;cursor:pointer;white-space:nowrap">💳 OP</button>`:""}
             ${v.estado!=="pagado"?`<button onclick="editarVencimientoVEP('${v.id}')" title="Cambiar el vencimiento" style="font-size:11px;padding:3px 8px;background:var(--surf2);border:1px solid var(--b);color:var(--tx3);border-radius:6px;cursor:pointer">📅</button>`:""}
             ${v.estado!=="pagado"?`<button onclick="marcarVEPPagado('${v.id}')" style="font-size:11px;padding:3px 8px;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.3);color:var(--gr);border-radius:6px;cursor:pointer;white-space:nowrap">✓ Pagado</button>`:""}
-            ${v.storage_path?`<a href="${v.storage_path}" target="_blank" style="font-size:11px;padding:3px 8px;background:var(--surf2);border:1px solid var(--b);color:var(--tx3);border-radius:6px;cursor:pointer;text-decoration:none;white-space:nowrap">📄 PDF</a>`:""}
+            ${v.storage_path?`<a href="#" onclick="abrirArchivo('${String(v.storage_path).replace(/'/g,"\\'")}','impuestos-vep');return false" style="font-size:11px;padding:3px 8px;background:var(--surf2);border:1px solid var(--b);color:var(--tx3);border-radius:6px;cursor:pointer;text-decoration:none;white-space:nowrap">📄 PDF</a>`:""}
             <button onclick="deleteVEP('${v.id}')" style="font-size:11px;padding:3px 8px;background:none;border:none;color:var(--re);cursor:pointer">🗑</button>
           </div>
         </td>
@@ -31309,7 +31364,7 @@ function renderComprobantes(){
         ${c.importado_finnegans?`<div style="font-size:10px;color:#60A5FA;margin-top:2px">🔗 En Finnegans</div>`:""}
       </div>
       <div style="display:flex;flex-direction:column;gap:4px;flex-shrink:0">
-        ${c.archivo_url?`<button onclick="window.open('${c.archivo_url}','_blank')" style="background:none;border:1px solid var(--b);border-radius:5px;color:var(--tx3);font-size:10px;padding:3px 7px;cursor:pointer" title="Ver archivo">👁</button>`:""}
+        ${c.archivo_url?`<button onclick="abrirArchivo('${c.archivo_url}','Facturas')" style="background:none;border:1px solid var(--b);border-radius:5px;color:var(--tx3);font-size:10px;padding:3px 7px;cursor:pointer" title="Ver archivo">👁</button>`:""}
         <button onclick="editComprobante('${c.id}')" style="background:none;border:1px solid ${faltaDesglose?"rgba(245,158,11,.6)":"var(--b)"};border-radius:5px;color:${faltaDesglose?"#FCD34D":"var(--tx3)"};font-size:10px;padding:3px 7px;cursor:pointer" title="${faltaDesglose?"Completar para Finnegans":"Editar"}">${faltaDesglose?"✏️":"✎"}</button>
         ${c.estado==="revisado"&&!c.tipo?.startsWith("NC")?_accionesPagoHTML(c,true):""}
         ${(c.estado==="pagado"||_pagoParcial(c))&&!c.tipo?.startsWith("NC")?`<button onclick="reenviarComprobantePago('${c.id}')" style="background:rgba(139,92,246,.12);border:1px solid rgba(139,92,246,.4);border-radius:5px;color:#A78BFA;font-size:10px;padding:3px 7px;cursor:pointer" title="Reenviar al proveedor el comprobante de pago, la orden de pago y el certificado de retención">✉️ Reenviar</button>`:""}
@@ -36876,7 +36931,7 @@ async function renderMsgDetalle(fromId,plataforma){
           return`
             <div style="display:flex;justify-content:flex-end">
               <div style="background:var(--primary);color:#000;border-radius:16px 16px 4px 16px;padding:10px 14px;max-width:70%;font-size:13px;white-space:pre-wrap;word-break:break-word">
-                ${m.imagen_url?`<img src="${esc(m.imagen_url)}" alt="imagen" style="max-width:100%;max-height:220px;border-radius:8px;display:block;margin-bottom:${m.mensaje&&m.mensaje!=='[imagen]'?'6px':'0'}" loading="lazy">`:""}
+                ${m.imagen_url?`<img data-sto="${esc(m.imagen_url)}" data-bucket="mensajes-media" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" alt="imagen" style="max-width:100%;max-height:220px;border-radius:8px;display:block;margin-bottom:${m.mensaje&&m.mensaje!=='[imagen]'?'6px':'0'}" loading="lazy">`:""}
                 ${m.mensaje&&m.mensaje!=='[imagen]'?esc(m.mensaje):""}
                 <div style="font-size:10px;opacity:.7;margin-top:4px;text-align:right">${fecha}</div>
               </div>

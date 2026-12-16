@@ -69,6 +69,20 @@
 | A22 | **Revisión de seguridad del código** | Autenticación del webhook, límite de intentos, permisos por rol, que un instructor no vea pagos ni cursos ajenos, y que el acceso del Ministerio sea de solo lectura. |
 | A23 | **Marcar un curso como exento de IVA** | El convenio con el Ministerio se factura exento; el resto al 21%. Hoy el panel factura todo al 21%. |
 
+### 1.6 Cambios que surgieron de las reuniones del 10 al 15/12 (a conversar, sin urgencia)
+
+| # | Tarea | Detalle |
+|---|---|---|
+| A24 | **Contenido del curso UNT dentro de la plataforma** | El curso de la UNT (teoría, material, evaluaciones) tiene que poder vivir en la plataforma, no solo la inscripción. Definir juntos cómo se carga y quién lo edita. |
+| A25 | **Cursos propios de instructores** | Un instructor puede ofrecer un curso propio por la plataforma. Es un negocio del instructor: hay que registrar el **autor**, la propiedad intelectual y el **arancel** que cobra, separado de los cursos de Metanoia. |
+| A26 | **Reporte de horas certificadas por instructor** | Horas dadas y certificadas por cada instructor en un período, con el importe (hoy $50.000 por hora neta). El panel ya tiene las prácticas y la asistencia; hay que ver si la plataforma aporta algún dato. |
+| A27 | **Video de prácticas hechas fuera de la sede** | Video de las prácticas de Orán y otras sedes, asociado a la práctica correspondiente (como link, igual que A11). |
+| A28 | **Jornadas fuera de sede** | Poder marcar una práctica como realizada fuera de la sede (Orán, residencias del norte) con su lugar y fecha. |
+| A29 | **Accesos por etapas** | Arrancar con los referentes de cada residencia y recién después abrir a todos los residentes. Hace falta poder habilitar usuarios por grupo. |
+| A30 | **Plataforma sin costo durante el programa** | Los residentes del programa no pagan: el curso tiene que poder inscribirse sin pasar por el cobro y sin generar factura. |
+
+---
+
 ---
 
 ## 2. Qué hacemos nosotros (panel)

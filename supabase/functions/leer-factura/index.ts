@@ -65,6 +65,25 @@ async function chequearLimiteIA(supabase: any, email: string | null) {
   return { bloqueado: false, motivo: null as string | null, mensaje: null as string | null, usuarioId: usuario?.id ?? null, organizacionId };
 }
 
+// Los archivos del panel viven en buckets que pasan a ser privados: si la URL apunta a uno de ellos se pide
+// una URL firmada de corta duración con permisos de servidor. Solo buckets de esta lista (nunca extractos, balances, etc.).
+const BUCKETS_LEIBLES = ["Facturas", "impuestos-vep", "curso-archivos", "mensajes-media"];
+async function urlLeible(url: string): Promise<string> {
+  const base = Deno.env.get("SUPABASE_URL")!;
+  const pref = base + "/storage/v1/object/";
+  if (!url.startsWith(pref)) return url;
+  const resto = url.slice(pref.length).split("?")[0].replace(/^(public|authenticated)\//, "");
+  const i = resto.indexOf("/");
+  if (i < 0) return url;
+  const bucket = decodeURIComponent(resto.slice(0, i));
+  if (!BUCKETS_LEIBLES.includes(bucket)) return url;
+  const path = decodeURIComponent(resto.slice(i + 1));
+  const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2");
+  const admin = createClient(base, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const { data, error } = await admin.storage.from(bucket).createSignedUrl(path, 300);
+  return error || !data?.signedUrl ? url : data.signedUrl;
+}
+
 function toBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   let binary = "";
@@ -106,7 +125,7 @@ _servirPanel(async (req) => {
       base64 = String(archivo_base64);
       isPdf = ct.includes("pdf");
     } else {
-      const fileRes = await fetch(url);
+      const fileRes = await fetch(await urlLeible(url));
       if (!fileRes.ok) throw new Error("No se pudo obtener archivo: " + fileRes.status);
       ct = fileRes.headers.get("content-type") || "";
       base64 = toBase64(await fileRes.arrayBuffer());
