@@ -31997,6 +31997,8 @@ async function regenerarDevengadosCompras(){
       const o=netOld(a),n=netNew(nuevo);
       const cods=new Set([...Object.keys(o),...Object.keys(n)]);
       if(![...cods].some(k=>Math.abs((o[k]||0)-(n[k]||0))>0.004)){iguales++;continue;}
+      // reclasificado a mano a bien de uso (simuladores de Delec, moto CFMoto): no volverlo a gasto
+      if(Object.keys(o).some(k=>/^1\.2\.\d+\.001$/.test(k)&&o[k]>0)){excl.push({a,c,motivo:"imputado a bien de uso"});continue;}
       if(Math.abs((o["2.1.01.001"]||0)-(n["2.1.01.001"]||0))>0.02){excl.push({a,c,motivo:"cambiaría Proveedores"});continue;}
       if(Math.abs(suma(o,IVAC)-suma(n,IVAC))>0.02){excl.push({a,c,motivo:"cambiaría el IVA crédito total"});continue;}
       cambios.push({a,c,nuevo,o,n,cerrado:cerr.has(a.sociedad+"|"+String(a.fecha).slice(0,7))});
