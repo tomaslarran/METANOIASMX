@@ -10041,7 +10041,7 @@ function renderCursoClases(cursoId){
           <div style="font-size:12px;font-weight:700;color:var(--ac);min-width:24px">${idx+1}</div>
           <div style="flex:1">
             <div style="font-size:13px;font-weight:600">${esc(cl.nombre)}</div>
-            <div style="font-size:11px;color:var(--tx3)">${cl.fecha?new Date(cl.fecha).toLocaleDateString("es-AR"):""} ${cl.duracion_min?`· ${cl.duracion_min} min`:""}${hCl?` · ${hCl}h prácticas`:""}</div>
+            <div style="font-size:11px;color:var(--tx3)">${cl.fecha?fmt(String(cl.fecha).slice(0,10)):""} ${cl.duracion_min?`· ${cl.duracion_min} min`:""}${hCl?` · ${hCl}h prácticas`:""}</div>
           </div>
           <button class="btn sm sec" onclick="deleteClase('${cl.id}','${cursoId}')" style="color:var(--re)">✕</button>
         </div>
