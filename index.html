@@ -10162,12 +10162,12 @@ async function _grabCargar(ids){
   ids.forEach(id=>{_grabs[id]=[];});
   r.forEach(g=>{(_grabs[g.clase_id]=_grabs[g.clase_id]||[]).push(g);});
 }
-const _GRAB_EST={pendiente:["⏳","Pendiente","var(--tx3)"],descargando:["⬇️","Descargando","#2563EB"],lista:["✅","Lista","var(--gr)"],sin_video:["⚠️","Sin video","#D97706"],error:["❌","Error","var(--re)"],descartada:["🚫","Descartada","var(--tx4)"]};
+const _GRAB_EST={pendiente:["⏳","Pendiente","var(--tx3)"],grabando:["🔴","Grabando","#DC2626"],descargando:["⬇️","Descargando","#2563EB"],subiendo:["☁️","Subiendo","#2563EB"],listo:["✅","Lista","var(--gr)"],lista:["✅","Lista","var(--gr)"],cancelada:["⛔","Cancelada","var(--tx4)"],sin_video:["⚠️","Sin video","#D97706"],error:["❌","Error","var(--re)"],descartada:["🚫","Descartada","var(--tx4)"]};
 function _salaNombre(id){return (_salas||[]).find(x=>x.id===id)?.nombre||"";}
 function _grabResumen(cl){
   const gs=_grabs[cl.id]||[];
   if(gs.length){
-    const ok=gs.filter(g=>g.estado==="lista").length,err=gs.filter(g=>g.estado==="error"||g.estado==="sin_video").length;
+    const ok=gs.filter(g=>g.estado==="lista"||g.estado==="listo").length,err=gs.filter(g=>g.estado==="error"||g.estado==="sin_video").length;
     const col=err?"var(--re)":ok===gs.length?"var(--gr)":"#2563EB";
     return `<span style="color:${col};font-weight:600">🎥 ${ok}/${gs.length} cámaras${err?` · ${err} con problema`:""}</span>`;
   }
@@ -10221,10 +10221,29 @@ async function verGrabaciones(claseId){
   const tam=b=>b?(b/1073741824).toFixed(2)+" GB":"";
   _buOv("modal-grab",`<div style="font-size:14px;font-weight:700;margin-bottom:4px">🎥 Grabaciones — ${esc(cl.nombre)}</div>
     <div style="font-size:12px;color:var(--tx3);margin-bottom:12px">${cl.fecha?fmt(cl.fecha):"sin fecha"} · ${cl.hora_inicio?String(cl.hora_inicio).slice(0,5)+"–"+String(cl.hora_fin||"").slice(0,5):"sin horario"} · ${sala?esc(sala.nombre)+" (cámaras "+(sala.camaras||[]).join(", ")+")":"sin sala"}</div>
-    ${gs.length?`<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:var(--tx3);text-align:left;border-bottom:1px solid var(--b)"><th style="padding:5px">Cámara</th><th style="padding:5px">Estado</th><th style="padding:5px">Archivo</th><th style="padding:5px;text-align:right">Tamaño</th>${adm?'<th></th>':""}</tr></thead><tbody>${gs.map(g=>{const e=_GRAB_EST[g.estado]||["",g.estado,""];return`<tr style="border-bottom:1px solid var(--b2)"><td style="padding:5px">Cámara ${g.camara}</td><td style="padding:5px;color:${e[2]};font-weight:600">${e[0]} ${e[1]}${g.error?`<div style="font-size:10px;font-weight:400;color:var(--tx3)">${esc(g.error)}</div>`:""}</td><td style="padding:5px;font-size:11px;word-break:break-all">${g.url?`<a href="${esc(g.url)}" target="_blank" rel="noopener">Ver</a> · `:""}${esc(g.archivo||"")}</td><td style="padding:5px;text-align:right">${tam(g.tamano_bytes)}</td>${adm?`<td style="padding:5px;white-space:nowrap">${g.estado!=="pendiente"&&g.estado!=="descargando"?`<button class="btn sm sec" onclick="grabReintentar('${g.id}','${claseId}')" title="Volver a descargar">🔄</button>`:""}${g.estado!=="descartada"?`<button class="btn sm sec" onclick="grabDescartar('${g.id}','${claseId}')" title="No descargar esta cámara">🚫</button>`:""}</td>`:""}</tr>`;}).join("")}</tbody></table>`
+    ${gs.length?`<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:var(--tx3);text-align:left;border-bottom:1px solid var(--b)"><th style="padding:5px">Cámara</th><th style="padding:5px">Estado</th><th style="padding:5px">Archivo</th><th style="padding:5px;text-align:right">Tamaño</th>${adm?'<th></th>':""}</tr></thead><tbody>${gs.map(g=>{const e=_GRAB_EST[g.estado]||["",g.estado,""];return`<tr style="border-bottom:1px solid var(--b2)"><td style="padding:5px">Cámara ${g.camara}</td><td style="padding:5px;color:${e[2]};font-weight:600">${e[0]} ${e[1]}${g.error?`<div style="font-size:10px;font-weight:400;color:var(--tx3)">${esc(g.error)}</div>`:""}</td><td style="padding:5px;font-size:11px;word-break:break-all">${g.url?`<a href="${esc(g.url)}" target="_blank" rel="noopener">Ver</a> · `:""}${esc(g.archivo||"")}</td><td style="padding:5px;text-align:right">${tam(g.tamano_bytes)}</td>${adm?`<td style="padding:5px;white-space:nowrap">${["pendiente","grabando","descargando","subiendo","cancelada"].indexOf(g.estado)<0?`<button class="btn sm sec" onclick="grabReintentar('${g.id}','${claseId}')" title="Volver a descargar">🔄</button>`:""}${g.estado!=="descartada"&&g.estado!=="cancelada"?`<button class="btn sm sec" onclick="grabDescartar('${g.id}','${claseId}')" title="No descargar esta cámara">🚫</button>`:""}</td>`:""}</tr>`;}).join("")}</tbody></table>`
       :`<div class="empty" style="padding:16px 0">${_grabResumen(cl)}</div>`}
+    <div id="grab-players" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;margin-top:12px"></div>
+    <div id="grab-equipo" style="font-size:11px;margin-top:10px"></div>
     <div style="font-size:11px;color:var(--tx3);margin-top:10px">La grabadora graba todas las cámaras sin parar. Cuando termina una práctica con sala y horario, el programa de la PC de las cámaras descarga el tramo (con ${sala?.margen_min??5} min de margen) y lo deja en <code>D:\\grabaciones metanoia\\PRÁCTICAS</code>.</div>
     <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn" onclick="document.getElementById('modal-grab').remove()">Cerrar</button></div>`);
+  _grabPlayers(gs,claseId);
+}
+// Reproductor por cámara: el video está en el bucket privado `grabaciones` ({clase_id}/camNN.mp4) y se ve con enlace firmado que vence
+async function _grabPlayers(gs,claseId){
+  const box=document.getElementById("grab-players");if(!box)return;
+  const listos=(gs||[]).filter(g=>g.estado==="listo"||g.estado==="lista");
+  box.innerHTML=listos.map(g=>`<div style="background:rgba(0,0,0,.04);border-radius:8px;padding:6px"><div style="font-size:11px;font-weight:600;margin-bottom:4px">Cámara ${g.camara}</div><video id="grab-v-${g.id}" controls preload="none" playsinline style="width:100%;border-radius:6px;background:#000;aspect-ratio:16/9"></video></div>`).join("");
+  for(const g of listos){
+    const v=document.getElementById("grab-v-"+g.id);if(!v)continue;
+    const path=`${claseId}/cam${String(g.camara).padStart(2,"0")}.mp4`;
+    try{const u=await urlFirmada(path,"grabaciones");if(u&&u.indexOf("/object/public/")<0)v.src=u;else v.outerHTML='<div style="font-size:11px;color:var(--tx3)">Sin acceso al video</div>';}catch(e){}
+  }
+  const eq=document.getElementById("grab-equipo");if(!eq)return;
+  try{const r=await sb("grabaciones_equipos?select=id,ultimo_contacto&order=ultimo_contacto.desc&limit=1");
+    if(r&&r.length){const min=Math.round((Date.now()-new Date(r[0].ultimo_contacto).getTime())/60000),ok=min<=15;
+      eq.innerHTML=`<span style="color:${ok?"#059669":"#DC2626"}">${ok?"🟢":"🔴"} PC de la sede: ${ok?"conectada":"sin conexión"} (última señal ${min<60?"hace "+min+" min":new Date(r[0].ultimo_contacto).toLocaleString("es-AR")})</span>`;}
+    else eq.innerHTML='<span style="color:var(--tx3)">⚪ La PC de la sede todavía no se conectó.</span>';}catch(e){}
 }
 async function grabReintentar(id,claseId){
   try{await sb(`grabaciones?id=eq.${id}`,{method:"PATCH",body:JSON.stringify({estado:"pendiente",intentos:0,error:null,updated_at:new Date().toISOString()})});toast("Se vuelve a descargar en la próxima pasada","ok");verGrabaciones(claseId);}

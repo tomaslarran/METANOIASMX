@@ -6,7 +6,11 @@
 //
 // Body: { accion: "pendientes", dias?: 14, equipo?: "pc-camaras", version?: "1.0.0", info?: {...} }
 //         → crea las filas de `grabaciones` de las prácticas ya terminadas y devuelve las que hay que bajar
-//       { accion: "estado", id, estado: "descargando"|"lista"|"sin_video"|"error", archivo?, tamano_bytes?, duracion_seg?, error? }
+//       { accion: "estado", id, estado: "grabando"|"descargando"|"subiendo"|"listo"|"sin_video"|"error", archivo?, url?, tamano_bytes?, duracion_seg?, error? }
+//       { accion: "agenda", horas_adelante?: 36, dias?: 7, equipo?, version?, info? }
+//         → lo que el programa tiene que hacer: grabaciones pendientes / en curso / con error de las clases de hoy en adelante (y de los últimos días)
+//       { accion: "subir", id } → { path, signedUrl, token }: URL firmada para subir el video comprimido al bucket privado `grabaciones`
+//         (ruta {clase_id}/cam{NN}.mp4). Se sube con PUT al signedUrl, sin ninguna otra credencial.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const MAX_INTENTOS = 5;
@@ -110,16 +114,18 @@ Deno.serve(async (req) => {
   }
 
   if (body.accion === "estado") {
-    const estados = ["descargando", "lista", "sin_video", "error"];
+    const estados = ["grabando", "descargando", "subiendo", "listo", "lista", "sin_video", "error"];
     if (!body.id || !estados.includes(body.estado)) return json({ error: "Falta id o estado inválido" }, 400);
     const { data: f } = await sb.from("grabaciones").select("id,estado,intentos").eq("id", body.id).maybeSingle();
     if (!f) return json({ error: "Grabación inexistente" }, 404);
-    if (f.estado === "descartada") return json({ ok: true, ignorado: "descartada" });
+    if (f.estado === "descartada" || f.estado === "cancelada") return json({ ok: true, ignorado: f.estado });
     // deno-lint-ignore no-explicit-any
     const upd: any = { estado: body.estado, updated_at: ahora.toISOString() };
     if (body.estado === "descargando") { upd.intentos = (f.intentos ?? 0) + 1; upd.error = null; }
-    if (body.estado === "lista") {
+    if (body.estado === "grabando" || body.estado === "subiendo") upd.error = null;
+    if (body.estado === "listo" || body.estado === "lista") {
       upd.error = null;
+      if (body.url) upd.url = String(body.url).slice(0, 1000);
       if (body.archivo) upd.archivo = String(body.archivo).slice(0, 500);
       if (Number.isFinite(+body.tamano_bytes)) upd.tamano_bytes = Math.round(+body.tamano_bytes);
       if (Number.isFinite(+body.duracion_seg)) upd.duracion_seg = Math.round(+body.duracion_seg);
@@ -128,6 +134,69 @@ Deno.serve(async (req) => {
     const { error } = await sb.from("grabaciones").update(upd).eq("id", body.id);
     if (error) return json({ error: error.message }, 500);
     return json({ ok: true });
+  }
+
+  if (body.accion === "agenda") {
+    const equipo = String(body.equipo || "pc-camaras").slice(0, 60);
+    await sb.from("grabaciones_equipos").upsert({
+      id: equipo, ultimo_contacto: ahora.toISOString(),
+      version: body.version ? String(body.version).slice(0, 20) : null,
+      info: body.info && typeof body.info === "object" ? body.info : null,
+    }).then(() => {}, () => {});
+
+    const dias = Math.min(Math.max(parseInt(body.dias, 10) || 7, 1), 60);
+    const horas = Math.min(Math.max(parseInt(body.horas_adelante, 10) || 36, 1), 24 * 14);
+    const desde = new Date(ahora.getTime() - dias * 86400000).toISOString();
+    const hasta = new Date(ahora.getTime() + horas * 3600000).toISOString();
+    const trabada = new Date(ahora.getTime() - DESCARGA_TRABADA_MIN * 60000).toISOString();
+
+    const { data: filas, error: e1 } = await sb.from("grabaciones")
+      .select("id,clase_id,sala_id,camara,desde,hasta,estado,intentos,error,updated_at")
+      .in("estado", ["pendiente", "grabando", "descargando", "subiendo", "error"])
+      .gte("hasta", desde).lte("desde", hasta);
+    if (e1) return json({ error: e1.message }, 500);
+
+    const claseIds = [...new Set((filas ?? []).map((f) => f.clase_id))];
+    // deno-lint-ignore no-explicit-any
+    const meta: Record<string, any> = {};
+    if (claseIds.length) {
+      const { data: cl } = await sb.from("curso_clases")
+        .select("id,nombre,fecha,hora_inicio,hora_fin,cursos(nombre,estado),salas(nombre)").in("id", claseIds);
+      for (const c of cl ?? []) {
+        // deno-lint-ignore no-explicit-any
+        const cu: any = c.cursos, sa: any = c.salas;
+        meta[c.id] = {
+          curso: cu?.nombre ?? "", curso_estado: cu?.estado ?? "", clase: c.nombre, fecha: c.fecha,
+          hora_inicio: hhmm(c.hora_inicio), hora_fin: hhmm(c.hora_fin), sala: sa?.nombre ?? "",
+        };
+      }
+    }
+    const salida = [];
+    for (const f of filas ?? []) {
+      const m = meta[f.clase_id] ?? {};
+      if (m.curso_estado === "Cancelado") continue;
+      if (f.estado === "error" && (f.intentos ?? 0) >= MAX_INTENTOS) continue;
+      // «grabando»/«descargando»/«subiendo» sin novedades hace mucho (y la práctica ya terminó): se vuelve a ofrecer
+      const activo = ["grabando", "descargando", "subiendo"].includes(f.estado);
+      const trabadaF = activo && f.updated_at < trabada && new Date(f.hasta).getTime() < ahora.getTime();
+      salida.push({
+        id: f.id, clase_id: f.clase_id, camara: f.camara, desde: f.desde, hasta: f.hasta, estado: f.estado,
+        intentos: f.intentos ?? 0, ultimo_error: f.error ?? null, en_curso: activo && !trabadaF, ...m,
+      });
+    }
+    salida.sort((a, b) => String(a.desde).localeCompare(String(b.desde)) || a.camara - b.camara);
+    return json({ ahora: ahora.toISOString(), grabaciones: salida });
+  }
+
+  if (body.accion === "subir") {
+    if (!body.id) return json({ error: "Falta id" }, 400);
+    const { data: f } = await sb.from("grabaciones").select("id,clase_id,camara,estado").eq("id", body.id).maybeSingle();
+    if (!f) return json({ error: "Grabación inexistente" }, 404);
+    if (f.estado === "descartada" || f.estado === "cancelada") return json({ error: "La grabación está " + f.estado }, 409);
+    const path = `${f.clase_id}/cam${String(f.camara).padStart(2, "0")}.mp4`;
+    const { data, error } = await sb.storage.from("grabaciones").createSignedUploadUrl(path, { upsert: true });
+    if (error || !data) return json({ error: "No se pudo firmar la subida: " + (error?.message ?? "sin datos") }, 500);
+    return json({ path, signedUrl: data.signedUrl, token: data.token });
   }
 
   return json({ error: "Acción desconocida" }, 400);
