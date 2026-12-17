@@ -4771,6 +4771,15 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
           <input class="fi" id="nc-duracion" type="number" min="30" step="30" placeholder="120">
         </div>
       </div>
+      <div style="border-top:1px solid var(--b);padding-top:10px">
+        <div class="fl">🎥 Grabación automática (opcional)</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px">
+          <div><div class="fl">Hora de inicio</div><input class="fi" id="nc-hora-inicio" type="time"></div>
+          <div><div class="fl">Hora de fin</div><input class="fi" id="nc-hora-fin" type="time"></div>
+        </div>
+        <div style="margin-top:8px"><div class="fl">Sala</div><select class="fi sel" id="nc-sala" style="width:100%"><option value="">— Sin sala (no se graba) —</option></select></div>
+        <div style="font-size:11px;color:var(--tx3);margin-top:6px">Con sala, fecha y horario, el programa de la sede graba las cámaras de esa sala (con 5 min de margen) y sube los videos a la práctica.</div>
+      </div>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px">
         <button class="btn sec" onclick="closeModal('modal-nueva-clase')">Cancelar</button>
         <button class="btn" onclick="saveNuevaClase()">Guardar clase</button>
@@ -10068,13 +10077,16 @@ function renderCursoClases(cursoId){
     }).join("")}`;
 }
 
-function openNuevaClase(cursoId){
+async function openNuevaClase(cursoId){
   document.getElementById("nc-curso-id").value=cursoId;
   document.getElementById("nc-clase-id").value="";
   document.getElementById("nueva-clase-title").textContent="Nueva clase";
   document.getElementById("nc-nombre").value="";
   document.getElementById("nc-fecha").value="";
   document.getElementById("nc-duracion").value="";
+  document.getElementById("nc-hora-inicio").value="";document.getElementById("nc-hora-fin").value="";
+  const _ss=document.getElementById("nc-sala");
+  if(_ss){await _salasCargar();_ss.innerHTML='<option value="">— Sin sala (no se graba) —</option>'+(_salas||[]).filter(x=>x.activo).map(x=>`<option value="${x.id}">${esc(x.nombre)}</option>`).join("");}
   openModal("modal-nueva-clase");
   setTimeout(()=>document.getElementById("nc-nombre")?.focus(),200);
 }
@@ -10094,13 +10106,22 @@ async function saveNuevaClase(){
       }
     }
   }
-  const duracion=document.getElementById("nc-duracion").value;
+  let duracion=document.getElementById("nc-duracion").value;
+  const hIni=document.getElementById("nc-hora-inicio").value||null,hFin=document.getElementById("nc-hora-fin").value||null,salaId=document.getElementById("nc-sala").value||null;
+  if((hIni&&!hFin)||(!hIni&&hFin)){toast("Cargá hora de inicio y de fin, o ninguna","err");return;}
+  if(hIni&&hFin){
+    const m=t=>{const[a,b]=t.split(":").map(Number);return a*60+b;};
+    if(m(hFin)<=m(hIni)){toast("La hora de fin tiene que ser posterior a la de inicio","err");return;}
+    if(!duracion)duracion=String(m(hFin)-m(hIni));
+  }
+  if(salaId&&(!fecha||!hIni)){toast("Para grabar hace falta fecha, hora de inicio, hora de fin y sala","err");return;}
   const orden=(_cursoClases[cursoId]||[]).length;
   try{
     await sb("curso_clases",{method:"POST",body:JSON.stringify({
       curso_id:cursoId,nombre,
       fecha,
       duracion_min:duracion?parseInt(duracion):null,
+      hora_inicio:hIni,hora_fin:hFin,sala_id:salaId,
       orden
     })});
     closeModal("modal-nueva-clase");
@@ -10183,6 +10204,8 @@ function _claseSalaFila(cl,cursoId){
   const opts=`<option value="">— Sin sala —</option>`+(_salas||[]).filter(x=>x.activo||x.id===cl.sala_id).map(x=>`<option value="${x.id}"${x.id===cl.sala_id?" selected":""}>${esc(x.nombre)}</option>`).join("");
   const h=v=>v?String(v).slice(0,5):"";
   return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid var(--b);font-size:12px">
+    <span style="color:var(--tx3)">📅</span>
+    <input class="fi" type="date" style="width:140px;font-size:12px" value="${cl.fecha?String(cl.fecha).slice(0,10):""}" ${ro?"disabled":""} onchange="claseSetCampo('${cl.id}','${cursoId}','fecha',this.value||null)">
     <span style="color:var(--tx3)">🏠 Sala</span>
     <select class="fi sel" style="max-width:240px;font-size:12px" ${ro?"disabled":""} onchange="claseSetCampo('${cl.id}','${cursoId}','sala_id',this.value||null)">${opts}</select>
     <span style="color:var(--tx3)">🕐</span>
