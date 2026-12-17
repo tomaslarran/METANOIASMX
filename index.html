@@ -37886,7 +37886,7 @@ function oportPopularReuniones(selectedId=""){
   const lista=typeof reuniones!=="undefined"?reuniones:[];
   sel.innerHTML='<option value="">— Sin reunión vinculada —</option>'+
     lista.filter(r=>r.estado==="listo").map(r=>{
-      const fecha=r.fecha?new Date(r.fecha).toLocaleDateString("es-AR"):"";
+      const fecha=r.fecha?fmt(String(r.fecha).slice(0,10)):"";
       return `<option value="${r.id}"${r.id===selectedId?" selected":""}>${fecha} — ${r.titulo||"Sin título"}</option>`;
     }).join("");
 }
