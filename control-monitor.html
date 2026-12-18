@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#0d1117">
+<title>Control del monitor — Metanoia SMX</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#0d1117;color:#e5e7eb;font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:14px 14px 60px;max-width:560px;margin:0 auto}
+h1{font-size:17px;margin:4px 0 2px}
+.sub{font-size:12px;color:#8b95a5}
+.card{background:#161b22;border:1px solid #262d38;border-radius:14px;padding:14px;margin-top:12px}
+.card h2{font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:#7d8794;margin:0 0 10px;font-weight:600}
+input[type=text]{width:100%;background:#0d1117;border:1px solid #30363d;color:#e5e7eb;border-radius:10px;padding:12px;font-size:16px}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;color:#e5e7eb;background:#262d38;padding:10px 14px}
+button:active{filter:brightness(1.3)}
+.pri{background:#7c5cff;color:#fff;font-weight:600}
+.row{display:flex;gap:8px;align-items:center}
+.badge{display:inline-block;font-size:11px;border-radius:999px;padding:3px 9px;font-weight:600}
+.ok{background:#10b98122;color:#34d399}.off{background:#ef444422;color:#f87171}
+#mic{width:100%;padding:22px 10px;font-size:18px;font-weight:700;background:#7c5cff;color:#fff;border-radius:16px;user-select:none;-webkit-user-select:none;touch-action:none}
+#mic.on{background:#ef4444;animation:p 1s infinite}
+@keyframes p{50%{filter:brightness(1.35)}}
+.hear{min-height:20px;font-size:14px;color:#c9d1d9;margin-top:10px;font-style:italic}
+.res{font-size:13px;margin-top:6px}.res b{color:#34d399}.res i{color:#fbbf24;font-style:normal}
+.estados{display:grid;gap:8px}
+.est{text-align:left;background:#0d1117;border:1px solid #30363d;border-radius:12px;padding:10px 12px}
+.est.act{border-color:#7c5cff;background:#7c5cff18}
+.est b{display:block;font-size:14px}.est span{font-size:12px;color:#8b95a5;display:block;margin-top:3px}
+.est em{font-size:11px;color:#fbbf24;display:block;margin-top:4px;font-style:normal}
+.vit{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.v{background:#0d1117;border:1px solid #262d38;border-radius:12px;padding:10px;text-align:center}
+.v label{font-size:11px;color:#7d8794;letter-spacing:1px;text-transform:uppercase}
+.v .n{font-size:30px;font-weight:800;font-family:ui-monospace,monospace;margin:2px 0 6px}
+.v .b{display:flex;gap:6px;justify-content:center}.v .b button{padding:8px 0;flex:1;font-size:15px;font-weight:700}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{background:#0d1117;border:1px solid #30363d;border-radius:999px;padding:8px 12px;font-size:13px}
+.chip.act{background:#22c55e22;border-color:#22c55e;color:#4ade80}
+.hide{display:none}
+.small{font-size:12px;color:#8b95a5;margin-top:8px}
+label.sw{display:flex;gap:8px;align-items:center;font-size:13px;color:#c9d1d9;margin-top:10px}
+</style>
+</head>
+<body>
+
+<div id="conectar">
+  <h1>📱 Control del monitor</h1>
+  <div class="sub">Metanoia SMX · simulación clínica</div>
+  <div class="card">
+    <h2>Código de sesión</h2>
+    <input type="text" id="cod" maxlength="6" placeholder="Ej: K7MQ2X" autocapitalize="characters" autocomplete="off">
+    <div class="row" style="margin-top:10px"><button class="pri" id="btnCon" style="flex:1">Conectar</button></div>
+    <div class="small">El código aparece en el proyector, en el botón «📱 Control remoto» (también como QR).</div>
+  </div>
+</div>
+
+<div id="panel" class="hide">
+  <div class="row" style="justify-content:space-between;align-items:flex-start">
+    <div><h1 id="tit">Escenario</h1><div class="sub" id="pac"></div></div>
+    <span class="badge off" id="estado">Sin conexión</span>
+  </div>
+
+  <div class="card">
+    <h2>🎤 Voz</h2>
+    <button id="mic">🎤 Mantené apretado y hablá</button>
+    <div class="hear" id="oido"></div>
+    <div class="res" id="resultado"></div>
+    <div class="row" style="margin-top:10px">
+      <input type="text" id="txt" placeholder="…o escribí una orden (ej: saturación 85)">
+      <button id="btnTxt">Enviar</button>
+    </div>
+    <div class="row" style="margin-top:8px"><button id="btnUndo" style="flex:1">↩ Deshacer última orden</button></div>
+    <label class="sw"><input type="checkbox" id="continuo"> Escucha continua (la orden debe empezar con «monitor»)</label>
+    <div class="small" id="ayudaVoz">Ejemplos: «frecuencia cardíaca 120» · «saturación ochenta y cinco» · «presión 90 sobre 60» · «subí la frecuencia 10» · «fibrilación ventricular» · «pasá al estado 2» · «signos normales».</div>
+  </div>
+
+  <div class="card" id="cardEstados">
+    <h2>Estados del escenario</h2>
+    <div class="estados" id="estados"></div>
+  </div>
+
+  <div class="card">
+    <h2>Signos vitales</h2>
+    <div class="vit" id="vit"></div>
+  </div>
+
+  <div class="card">
+    <h2>Ritmo</h2>
+    <div class="chips" id="ritmos"></div>
+    <label class="sw"><input type="checkbox" id="beep"> Pitido del monitor (en el proyector)</label>
+  </div>
+</div>
+
+<script src="monitor-voz.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script>
+const SB="https://jppxmdvddvbsvymogvcp.supabase.co";
+const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpwcHhtZHZkZHZic3Z5bW9ndmNwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUyMjcyODAsImV4cCI6MjA5MDgwMzI4MH0.KPAqCKfUteE3XK9QFqb_44Hm8jYQxfjVLkrlyGvaMhE";
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let ch=null,st=null,undoStack=[];
+
+function conectar(code){
+  code=String(code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  if(code.length<4){alert('Ingresá el código de la sesión.');return;}
+  if(!window.supabase){alert('No se pudo cargar la conexión. Revisá internet y recargá.');return;}
+  const cli=window.supabase.createClient(SB,KEY,{realtime:{params:{eventsPerSecond:20}}});
+  ch=cli.channel('monitor-'+code,{config:{broadcast:{self:false}}});
+  ch.on('broadcast',{event:'st'},p=>{st=p.payload;pintar();});
+  ch.subscribe(s=>{
+    if(s==='SUBSCRIBED'){ $('conectar').classList.add('hide');$('panel').classList.remove('hide');setEstado(true);pedir();history.replaceState(null,'','?c='+code); }
+    else if(s==='CLOSED'||s==='CHANNEL_ERROR'||s==='TIMED_OUT'){setEstado(false);}
+  });
+  setInterval(()=>{ if(!st) pedir(); },3000);
+}
+function pedir(){ if(ch) ch.send({type:'broadcast',event:'cmd',payload:{t:'hola'}}); }
+function setEstado(on){const e=$('estado');e.textContent=on?(st?'Conectado':'Esperando al proyector…'):'Sin conexión';e.className='badge '+(on&&st?'ok':'off');}
+function enviar(p){ if(ch) ch.send({type:'broadcast',event:'cmd',payload:p}); }
+
+const RIT=MonitorVoz.RITMOS;
+const NUM={fc:{n:'FC',u:'lpm',p:[-10,-1,1,10]},sat:{n:'SatO₂',u:'%',p:[-5,-1,1,5]},fr:{n:'FR',u:'rpm',p:[-4,-1,1,4]},temp:{n:'Temp',u:'°C',p:[-1,-0.1,0.1,1]}};
+
+function pintar(){
+  if(!st)return;
+  setEstado(true);
+  $('tit').textContent=st.titulo||'Escenario';
+  const pc=st.paciente||{};$('pac').textContent=[pc.nombre,pc.edad?pc.edad+' años':'',pc.sexo].filter(Boolean).join(' · ');
+  const a=st.actual||{},svs=a.svs||{};
+  // estados
+  const es=st.estados||[];
+  $('cardEstados').classList.toggle('hide',es.length<2);
+  $('estados').innerHTML=es.map((e,i)=>`<button class="est ${e.id===a.estadoId?'act':''}" data-id="${esc(e.id)}"><b>${i+1}. ${esc(e.nombre)}</b>${e.descripcion?`<span>${esc(e.descripcion)}</span>`:''}${(e.disparadores||[]).map(d=>`<em>Si: ${esc(d.si)} → ${esc((es.find(x=>x.id===d.pasa_a)||{}).nombre||d.pasa_a)}</em>`).join('')}</button>`).join('');
+  document.querySelectorAll('.est').forEach(b=>b.onclick=()=>{undoPush();enviar({t:'estado',id:b.dataset.id});});
+  // vitales
+  let h='';
+  Object.keys(NUM).forEach(k=>{
+    h+=`<div class="v"><label>${NUM[k].n}</label><div class="n" id="n_${k}">${esc(svs[k]||'—')}</div><div class="b">${NUM[k].p.map(d=>`<button data-k="${k}" data-d="${d}">${d>0?'+':''}${d}</button>`).join('')}</div></div>`;
+  });
+  const ta=String(svs.ta||'120/80').split('/');
+  h+=`<div class="v" style="grid-column:1/3"><label>Presión arterial</label><div class="n" id="n_ta">${esc(svs.ta||'—')}</div><div class="b">
+    <button data-ta="-10">−10</button><button data-ta="-5">−5</button><button data-ta="5">+5</button><button data-ta="10">+10</button></div></div>`;
+  $('vit').innerHTML=h;
+  $('vit').querySelectorAll('button[data-k]').forEach(b=>b.onclick=()=>cambiar(b.dataset.k,+b.dataset.d));
+  $('vit').querySelectorAll('button[data-ta]').forEach(b=>b.onclick=()=>cambiarTA(+b.dataset.ta));
+  // ritmos
+  $('ritmos').innerHTML=Object.keys(RIT).map(r=>`<button class="chip ${a.ritmo===r?'act':''}" data-r="${r}">${esc(RIT[r])}</button>`).join('');
+  $('ritmos').querySelectorAll('.chip').forEach(b=>b.onclick=()=>{undoPush();enviar({t:'set',ritmo:b.dataset.r});});
+  $('beep').checked=!!a.beep;
+}
+function undoPush(){ if(st&&st.actual) undoStack.push(JSON.parse(JSON.stringify(st.actual))); if(undoStack.length>20)undoStack.shift(); }
+function cambiar(k,d){
+  undoPush();
+  const cur=parseFloat((st.actual.svs||{})[k])||0;
+  let v=cur+d; if(k==='sat')v=Math.min(100,v); v=Math.max(0,v);
+  const s=k==='temp'?v.toFixed(1):String(Math.round(v));
+  $('n_'+k).textContent=s;
+  enviar({t:'set',svs:{[k]:s}});
+}
+function cambiarTA(d){
+  undoPush();
+  const p=String((st.actual.svs||{}).ta||'120/80').split('/');
+  const s=Math.max(40,(+p[0]||120)+d), di=Math.max(20,(+p[1]||80)+Math.round(d/2));
+  const v=s+'/'+Math.min(di,s-10);
+  $('n_ta').textContent=v; enviar({t:'set',svs:{ta:v}});
+}
+$('beep').onchange=e=>enviar({t:'beep',on:e.target.checked});
+$('btnUndo').onclick=()=>{ const p=undoStack.pop(); if(!p){mostrar('Nada para deshacer',[],[]);return;} enviar({t:'restaurar',actual:p}); mostrar('Deshecho',[],[]); };
+
+function aplicar(texto){
+  if(!st){mostrar('',[],['Todavía no hay conexión con el proyector.']);return;}
+  const r=MonitorVoz.interpretarOrden(texto,{svs:(st.actual||{}).svs,estados:st.estados||[]});
+  if(r.acciones.length){ undoPush(); }
+  r.acciones.forEach(a=>{
+    if(a.tipo==='set')enviar({t:'set',svs:a.svs});
+    else if(a.tipo==='ritmo')enviar({t:'set',ritmo:a.ritmo});
+    else if(a.tipo==='estado')enviar({t:'estado',id:a.id});
+    else if(a.tipo==='beep')enviar({t:'beep',on:a.on});
+  });
+  mostrar(texto,r.resumen,r.avisos);
+}
+function mostrar(oido,res,avisos){
+  $('oido').textContent=oido?'«'+oido+'»':'';
+  $('resultado').innerHTML=(res.length?'<b>✔ '+res.map(esc).join(' · ')+'</b>':'')+(avisos.length?' <i>'+avisos.map(esc).join(' · ')+'</i>':'');
+}
+$('btnTxt').onclick=()=>{const t=$('txt').value.trim();if(t){aplicar(t);$('txt').value='';}};
+$('txt').addEventListener('keydown',e=>{if(e.key==='Enter')$('btnTxt').click();});
+
+// ── Voz (Web Speech API del navegador) ──
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec=null,pulsando=false,continuoOn=false;
+function crearRec(continuo){
+  const r=new SR();r.lang='es-AR';r.interimResults=true;r.continuous=continuo;r.maxAlternatives=1;
+  let ultimo='';
+  r.onresult=ev=>{
+    let txt='',fin=false;
+    for(let i=ev.resultIndex;i<ev.results.length;i++){txt+=ev.results[i][0].transcript;if(ev.results[i].isFinal)fin=true;}
+    $('oido').textContent='«'+txt+'»';ultimo=txt;
+    if(continuo&&fin){
+      const n=MonitorVoz.preparar(txt);
+      if(/^(el |al )?(monitor|paciente)\b/.test(n)){aplicar(txt.replace(/^\s*(el |al )?(monitor|paciente)[ ,:]*/i,''));}
+      else $('oido').textContent='«'+txt+'» (ignorado: no empezó con «monitor»)';
+    }
+  };
+  r.onerror=e=>{ if(e.error==='not-allowed'||e.error==='service-not-allowed')mostrar('',[],['Permití el micrófono en el navegador.']); else if(e.error!=='no-speech'&&e.error!=='aborted')mostrar('',[],['Error de voz: '+e.error]); };
+  r.onend=()=>{
+    if(!continuo){ $('mic').classList.remove('on');$('mic').textContent='🎤 Mantené apretado y hablá'; if(ultimo.trim())aplicar(ultimo.trim()); }
+    else if(continuoOn){ try{r.start();}catch(_){ } }
+  };
+  return r;
+}
+if(!SR){
+  $('mic').disabled=true;$('mic').textContent='🎤 Este navegador no tiene reconocimiento de voz';$('mic').style.background='#262d38';
+  $('ayudaVoz').textContent='Usá Chrome (Android/PC) o Safari (iPhone) para hablar. Mientras tanto podés escribir las órdenes en el cuadro de texto.';
+  $('continuo').disabled=true;
+}else{
+  const ini=e=>{ if(continuoOn)return; e.preventDefault(); pulsando=true; $('mic').classList.add('on');$('mic').textContent='🔴 Escuchando… soltá para enviar'; rec=crearRec(false); try{rec.start();}catch(_){ } };
+  const fin=e=>{ if(!pulsando)return; pulsando=false; try{rec.stop();}catch(_){ } };
+  $('mic').addEventListener('pointerdown',ini);
+  ['pointerup','pointerleave','pointercancel'].forEach(ev=>$('mic').addEventListener(ev,fin));
+  $('continuo').onchange=e=>{
+    continuoOn=e.target.checked;
+    if(continuoOn){ rec=crearRec(true); try{rec.start();}catch(_){ } $('mic').textContent='🔴 Escucha continua activa';$('mic').classList.add('on'); }
+    else{ try{rec.stop();}catch(_){ } $('mic').classList.remove('on');$('mic').textContent='🎤 Mantené apretado y hablá'; }
+  };
+}
+
+$('btnCon').onclick=()=>conectar($('cod').value);
+$('cod').addEventListener('keydown',e=>{if(e.key==='Enter')conectar($('cod').value);});
+const qc=new URLSearchParams(location.search).get('c');
+if(qc){$('cod').value=qc;window.addEventListener('load',()=>conectar(qc));}
+</script>
+</body>
+</html>

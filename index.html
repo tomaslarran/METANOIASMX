@@ -12207,6 +12207,249 @@ function _toggleSonidoEsc(tipo,btn){
   else if(tipo==='crepitantes'||tipo==='rales')_playLungSoundEsc('crepitantes');
 }
 
+// ══ MONITOR DE PACIENTE EN VIVO (proyector + control remoto por celular / voz) ══
+// El proyector dibuja ECG, pletismografía y respiración en vivo. Un celular (control-monitor.html) cambia
+// signos vitales, ritmo y estado del escenario por Supabase Realtime (Broadcast, canal "monitor-CODIGO").
+const _MON_RITMOS={sinusal:'Sinusal',fibrilacion_auricular:'Fibrilación auricular',taquicardia_ventricular:'Taquicardia ventricular',fibrilacion_ventricular:'Fibrilación ventricular',asistolia:'Asistolia',st_elevado:'Sinusal con elevación del ST (IAM)'};
+let _mon=null;
+
+function _monG(x,c,w){const d=(x-c)/w;return Math.exp(-d*d);}
+function _monNum(v,def){const n=parseFloat(v);return isNaN(n)?def:n;}
+
+// Un latido sinusal (P-QRS-T) en función del tiempo desde su inicio; se comprime si la frecuencia es alta.
+function _monEcgBeat(p,rr,ritmo){
+  const k=Math.min(1,rr/0.85),t=p/k;
+  let v=0;
+  if(ritmo!=='fibrilacion_auricular')v+=0.11*_monG(t,0.10,0.025);
+  v-=0.10*_monG(t,0.195,0.010);
+  v+=1.00*_monG(t,0.215,0.012);
+  v-=0.22*_monG(t,0.235,0.011);
+  if(ritmo==='st_elevado'){v+=0.34*_monG(t,0.33,0.07);v+=0.30*_monG(t,0.42,0.08);}
+  else v+=0.26*_monG(t,0.38,0.05);
+  return v;
+}
+function _monPulso(p){return _monG(p,0.14,0.08)+0.30*_monG(p,0.34,0.09);}
+function _monGenNuevo(){return{phase:0,rr:0.8,prevRr:0.8,t:Math.random()*10,amp:1,acc:0};}
+
+// Avanza dt segundos y devuelve la muestra de cada canal + si hubo latido (para el pitido).
+function _monStep(g,dt,ritmo,fc,ampPl){
+  g.t+=dt;
+  const mean=60/Math.max(20,Math.min(250,fc));
+  let ecg=0,pl=0,beat=false;
+  if(ritmo==='sinusal'||ritmo==='st_elevado'||ritmo==='fibrilacion_auricular'){
+    g.phase+=dt;
+    if(g.phase>=g.rr){
+      g.phase-=g.rr;beat=true;g.prevRr=g.rr;
+      g.rr=ritmo==='fibrilacion_auricular'?mean*(0.55+Math.random()*0.9):mean*(1+(Math.random()-0.5)*0.03);
+      g.amp=ritmo==='fibrilacion_auricular'?0.75+Math.random()*0.35:1;
+    }
+    ecg=_monEcgBeat(g.phase,g.rr,ritmo)*g.amp+(Math.random()-0.5)*0.012;
+    if(ritmo==='fibrilacion_auricular')ecg+=0.04*Math.sin(g.t*2*Math.PI*6.3)+0.03*Math.sin(g.t*2*Math.PI*9.1+1);
+    let p2=g.phase-0.15;if(p2<0)p2+=g.prevRr;
+    pl=_monPulso(p2)*ampPl*(ritmo==='fibrilacion_auricular'?g.amp:1);
+  }else if(ritmo==='taquicardia_ventricular'){
+    const f=Math.max(2,fc/60);
+    ecg=0.85*Math.tanh(2.5*Math.sin(g.t*2*Math.PI*f))+(Math.random()-0.5)*0.02;
+    g.acc+=dt*f;if(g.acc>=1){g.acc-=1;beat=true;}
+    pl=(0.5+0.5*Math.sin(g.t*2*Math.PI*f-1.2))*0.45*ampPl;
+  }else if(ritmo==='fibrilacion_ventricular'){
+    ecg=0.5*(Math.sin(g.t*2*Math.PI*4.2)+0.7*Math.sin(g.t*2*Math.PI*6.1+1)+0.5*Math.sin(g.t*2*Math.PI*2.9+2))*(0.6+0.4*Math.sin(g.t*2*Math.PI*0.4));
+    pl=0.02;
+  }else{ // asistolia
+    ecg=(Math.random()-0.5)*0.02+0.012*Math.sin(g.t*2*Math.PI*0.3);pl=0.01;
+  }
+  return{ecg,pl,beat};
+}
+
+function _monSvsNum(svs){
+  const ta=String(svs.ta||'120/80').split('/');
+  return{fc:_monNum(svs.fc,80),sat:_monNum(svs.sat,98),fr:_monNum(svs.fr,16),temp:_monNum(svs.temp,36.8),sys:_monNum(ta[0],120),dia:_monNum(ta[1],80)};
+}
+
+// Escenario → lista de estados (si la IA no los mandó, uno solo con los signos de ingreso).
+function _monNormEsc(j){
+  const base=Object.assign({fc:'80',ta:'120/80',fr:'16',sat:'98',temp:'36.8'},j.svs||{});
+  const r0=_MON_RITMOS[j.ritmo]?j.ritmo:'sinusal';
+  let est=Array.isArray(j.estados)?j.estados.filter(e=>e&&e.id!=null):[];
+  est=est.map((e,i)=>({id:String(e.id),nombre:e.nombre||('Estado '+(i+1)),descripcion:e.descripcion||'',svs:Object.assign({},base,e.svs||{}),ritmo:_MON_RITMOS[e.ritmo]?e.ritmo:r0,urgencia:e.urgencia||j.urgencia,disparadores:Array.isArray(e.disparadores)?e.disparadores.filter(d=>d&&d.si&&d.pasa_a!=null):[]}));
+  if(!est.length)est=[{id:'inicial',nombre:'Estado inicial',descripcion:'',svs:base,ritmo:r0,urgencia:j.urgencia,disparadores:[]}];
+  const ini=est.some(e=>e.id===String(j.estado_inicial))?String(j.estado_inicial):est[0].id;
+  return{estados:est,inicial:ini};
+}
+
+function _monCodigo(){
+  const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let s='';
+  const b=new Uint8Array(6);(window.crypto||{getRandomValues:a=>a.forEach((_,i)=>a[i]=Math.random()*256)}).getRandomValues(b);
+  b.forEach(x=>s+=A[x%A.length]);return s;
+}
+
+function _monCargarRT(){
+  if(window.supabase&&window.supabase.createClient)return Promise.resolve();
+  return new Promise((ok,ko)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js';s.onload=ok;s.onerror=ko;document.head.appendChild(s);});
+}
+
+function _monCanvasDimensionar(){
+  const m=_mon;if(!m)return;const cv=document.getElementById('mon-canvas');if(!cv)return;
+  const dpr=window.devicePixelRatio||1,W=cv.parentElement.clientWidth,H=cv.parentElement.clientHeight;
+  cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);cv.style.width=W+'px';cv.style.height=H+'px';
+  m.cv=cv;m.ctx=cv.getContext('2d');m.ctx.setTransform(dpr,0,0,dpr,0,0);m.W=W;m.H=H;m.x=0;m.p={};
+  m.ctx.lineWidth=2;m.ctx.lineJoin='round';m.ctx.lineCap='round';
+}
+
+async function _monIniciar(j){
+  _monDetener();
+  const n=_monNormEsc(j);
+  const ini=n.estados.find(e=>e.id===n.inicial);
+  _initAudio();
+  _mon={j,estados:n.estados,estadoId:ini.id,svs:Object.assign({},ini.svs),ritmo:ini.ritmo,urgencia:ini.urgencia||j.urgencia,beep:false,
+    g:_monGenNuevo(),respPh:0,last:0,tRender:0,codigo:_monCodigo(),ch:null,cli:null,conectado:false};
+  _mon.tgt=_monSvsNum(_mon.svs);_mon.cur=Object.assign({},_mon.tgt);
+  _monCanvasDimensionar();
+  window.addEventListener('resize',_monCanvasDimensionar);
+  _monUrgencia();_monRender(true);
+  _mon.raf=requestAnimationFrame(_monLoop);
+  try{
+    await _monCargarRT();
+    if(!_mon)return;
+    _mon.cli=window.supabase.createClient(SB,KEY,{realtime:{params:{eventsPerSecond:20}}});
+    _mon.ch=_mon.cli.channel('monitor-'+_mon.codigo,{config:{broadcast:{self:false}}});
+    _mon.ch.on('broadcast',{event:'cmd'},p=>_monCmd(p.payload||{}));
+    _mon.ch.subscribe(s=>{
+      const b=document.getElementById('mon-conn');if(!b||!_mon)return;
+      if(s==='SUBSCRIBED'){_mon.listo=true;b.textContent='📱 Listo para conectar';}
+      else if(s==='CHANNEL_ERROR'||s==='TIMED_OUT'){b.textContent='📱 Sin control remoto (error de red)';}
+    });
+  }catch(e){const b=document.getElementById('mon-conn');if(b)b.textContent='📱 Sin control remoto (sin conexión)';}
+}
+
+function _monDetener(){
+  if(!_mon)return;
+  cancelAnimationFrame(_mon.raf);
+  window.removeEventListener('resize',_monCanvasDimensionar);
+  try{if(_mon.cli&&_mon.ch)_mon.cli.removeChannel(_mon.ch);}catch(e){}
+  _mon=null;
+}
+function _cerrarProyector(){
+  _monDetener();
+  ['modal-proyector-esc','mon-ctrl-overlay'].forEach(id=>{const e=document.getElementById(id);if(e)e.remove();});
+  _stopSonidoEsc();
+}
+
+function _monEnviar(){
+  const m=_mon;if(!m||!m.ch||!m.listo)return;
+  try{m.ch.send({type:'broadcast',event:'st',payload:{
+    titulo:m.j.titulo||'Escenario',paciente:m.j.paciente||{},
+    estados:m.estados.map(e=>({id:e.id,nombre:e.nombre,descripcion:e.descripcion,disparadores:e.disparadores})),
+    actual:{estadoId:m.estadoId,svs:m.svs,ritmo:m.ritmo,beep:m.beep}}});}catch(e){}
+}
+
+function _monCmd(p){
+  const m=_mon;if(!m)return;
+  if(p.t==='hola'){m.conectado=true;const b=document.getElementById('mon-conn');if(b){b.textContent='📱 Control conectado';b.style.color='#34d399';}_monEnviar();return;}
+  if(p.t==='set'){
+    if(p.svs&&typeof p.svs==='object'){['fc','ta','fr','sat','temp'].forEach(k=>{if(p.svs[k]!=null)m.svs[k]=String(p.svs[k]).slice(0,8);});}
+    if(p.ritmo&&_MON_RITMOS[p.ritmo]){m.ritmo=p.ritmo;m.g.acc=0;}
+  }else if(p.t==='estado'){
+    const e=m.estados.find(x=>x.id===String(p.id));
+    if(e){m.estadoId=e.id;m.svs=Object.assign({},e.svs);m.ritmo=e.ritmo;m.urgencia=e.urgencia||m.urgencia;m.g.acc=0;}
+  }else if(p.t==='beep'){m.beep=!!p.on;if(m.beep){const c=_initAudio();if(c.state==='suspended')c.resume();}}
+  else if(p.t==='restaurar'&&p.actual){
+    const a=p.actual;if(a.svs)m.svs=Object.assign(m.svs,a.svs);if(a.ritmo&&_MON_RITMOS[a.ritmo])m.ritmo=a.ritmo;if(a.estadoId)m.estadoId=a.estadoId;m.beep=!!a.beep;
+  }
+  m.tgt=_monSvsNum(m.svs);
+  _monUrgencia();_monEnviar();
+}
+
+function _monUrgencia(){
+  const m=_mon;if(!m)return;
+  const u=m.urgencia,c=u==='roja'?'#ef4444':u==='amarilla'?'#f59e0b':'#10b981';
+  const box=document.getElementById('esc-urg-box'),tx=document.getElementById('esc-urg-txt');
+  if(box){box.style.background=c+'20';box.style.borderColor=c;}
+  if(tx){tx.style.color=c;tx.textContent=(u||'').toUpperCase();}
+}
+
+function _monBeep(){
+  const m=_mon;if(!m||!m.beep)return;
+  try{
+    const ctx=_initAudio();if(ctx.state==='suspended')ctx.resume();
+    const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime;
+    o.type='sine';o.frequency.value=Math.max(330,Math.min(1000,330+(m.cur.sat-70)*22));
+    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(0.5,t+0.005);g.gain.linearRampToValueAtTime(0,t+0.1);
+    o.connect(g);g.connect(_masterGain);o.start(t);o.stop(t+0.12);
+  }catch(e){}
+}
+
+function _monRender(force){
+  const m=_mon;if(!m)return;
+  const c=m.cur,arrest=m.ritmo==='fibrilacion_ventricular'||m.ritmo==='asistolia';
+  const set=(id,txt,alarm)=>{const e=document.getElementById(id);if(!e)return;if(e.textContent!==txt)e.textContent=txt;e.classList.toggle('mon-al',!!alarm);};
+  set('mon-fc',m.ritmo==='asistolia'?'0':arrest?'---':String(Math.round(c.fc)),!arrest&&(c.fc>130||c.fc<50)||m.ritmo==='asistolia');
+  set('mon-sat',arrest?'---':String(Math.round(c.sat)),!arrest&&c.sat<90);
+  set('mon-ta',arrest?'---/---':Math.round(c.sys)+'/'+Math.round(c.dia),!arrest&&c.sys<90);
+  set('mon-pam',arrest?'':'('+Math.round((c.sys+2*c.dia)/3)+')',false);
+  set('mon-fr',arrest?'0':String(Math.round(c.fr)),!arrest&&(c.fr>28||c.fr<8));
+  set('mon-temp',c.temp.toFixed(1),c.temp>=38.5||c.temp<35);
+}
+
+function _monLoop(ts){
+  const m=_mon;if(!m)return;
+  if(!document.getElementById('mon-canvas')){_monDetener();return;}
+  m.raf=requestAnimationFrame(_monLoop);
+  const dt=Math.min(0.1,m.last?(ts-m.last)/1000:0.016);m.last=ts;
+  // los números se mueven despacio hacia el valor pedido (como un paciente real)
+  const k=1-Math.exp(-dt/1.8);
+  Object.keys(m.tgt).forEach(key=>{const d=m.tgt[key]-m.cur[key];m.cur[key]=Math.abs(d)<0.02?m.tgt[key]:m.cur[key]+d*k;});
+  m.tRender+=dt;if(m.tRender>0.12){m.tRender=0;_monRender();}
+  if(!m.ctx)return;
+  const ctx=m.ctx,W=m.W,H=m.H,speed=110,dx=speed*dt,n=Math.max(1,Math.ceil(dx)),sd=dt/n;
+  const ampPl=Math.max(0.3,Math.min(1,m.cur.sys/120));
+  const fc=Math.max(20,Math.min(250,m.cur.fc));
+  const frHz=(m.ritmo==='asistolia'||m.ritmo==='fibrilacion_ventricular')?0:m.cur.fr/60;
+  const lanes=[
+    {k:'ecg',col:'#22c55e',y:v=>H*0.27-v*H*0.20},
+    {k:'pl',col:'#22d3ee',y:v=>H*0.76-v*H*0.17},
+    {k:'rs',col:'#e5e7eb',y:v=>H*0.92-v*H*0.045}
+  ];
+  for(let i=0;i<n;i++){
+    const s=_monStep(m.g,sd,m.ritmo,fc,ampPl);
+    if(s.beat)_monBeep();
+    m.respPh+=sd*frHz*2*Math.PI;
+    const vals={ecg:s.ecg,pl:s.pl,rs:frHz?Math.sin(m.respPh):0};
+    const nx=m.x+dx/n;
+    if(nx>=W){m.x=0;m.p={};continue;}
+    lanes.forEach(L=>{
+      const y=L.y(vals[L.k]),pv=m.p[L.k];
+      ctx.strokeStyle=L.col;ctx.beginPath();
+      if(pv){ctx.moveTo(pv[0],pv[1]);ctx.lineTo(nx,y);}else{ctx.moveTo(nx,y);ctx.lineTo(nx+0.1,y);}
+      ctx.stroke();m.p[L.k]=[nx,y];
+    });
+    m.x=nx;
+    ctx.clearRect(m.x+2,0,16,H);
+  }
+}
+
+function _monMostrarControl(){
+  const m=_mon;if(!m)return;
+  const prev=document.getElementById('mon-ctrl-overlay');if(prev){prev.remove();return;}
+  const url=new URL('control-monitor.html',location.href).href.split('?')[0]+'?c='+m.codigo;
+  let qr='';try{const q=qrcode(0,'M');q.addData(url);q.make();qr=q.createImgTag(7,8);}catch(e){}
+  const el=document.createElement('div');
+  el.id='mon-ctrl-overlay';
+  el.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.78);z-index:20010;display:flex;align-items:center;justify-content:center;padding:16px';
+  el.onclick=ev=>{if(ev.target===el)el.remove();};
+  el.innerHTML=`<div style="background:#161b22;border:1px solid #30363d;border-radius:18px;padding:26px;max-width:380px;width:100%;text-align:center;color:#e5e7eb;font-family:system-ui,sans-serif">
+    <div style="font-size:18px;font-weight:700;margin-bottom:4px">📱 Control remoto</div>
+    <div style="font-size:13px;color:#8b95a5;margin-bottom:14px">Escaneá el QR con el celular del instructor (cámara) o abrí la dirección e ingresá el código.</div>
+    <div style="background:#fff;border-radius:12px;padding:12px;display:inline-block;line-height:0">${qr||'<div style="color:#111;padding:30px;line-height:1.4">No se pudo generar el QR.<br>Usá el código.</div>'}</div>
+    <div style="font-size:12px;color:#8b95a5;margin-top:14px">Código de sesión</div>
+    <div style="font-size:38px;font-weight:800;letter-spacing:6px;font-family:ui-monospace,monospace;color:#a78bfa">${m.codigo}</div>
+    <div style="font-size:11px;color:#6b7482;word-break:break-all;margin-top:8px">${esc(new URL('control-monitor.html',location.href).href.split('?')[0])}</div>
+    <div style="font-size:11px;color:#6b7482;margin-top:10px">Con el control podés cambiar signos vitales, ritmo y estado del paciente, también <b>por voz</b>. Es una simulación: cualquiera con el código puede controlarla, así que no lo compartas fuera del aula.</div>
+    <button onclick="document.getElementById('mon-ctrl-overlay').remove()" style="margin-top:16px;background:#262d38;border:0;color:#e5e7eb;border-radius:10px;padding:10px 22px;cursor:pointer;font-size:14px">Cerrar</button>
+  </div>`;
+  document.body.appendChild(el);
+}
+
 function _buildEscenarioCard(j,idx){
   const c=j.urgencia==='roja'?'#ef4444':j.urgencia==='amarilla'?'#f59e0b':'#10b981';
   const hasSon=j.sonido&&j.sonido!=='silencio'&&j.sonido!=='null';
@@ -12235,6 +12478,7 @@ function _buildEscenarioCard(j,idx){
 
 function _abrirProyector(idx){
   const j=_cursoEscenarios[idx];if(!j)return;
+  _monDetener();const _prev=document.getElementById('modal-proyector-esc');if(_prev)_prev.remove();
   _stopSonidoEsc();
   const c=j.urgencia==='roja'?'#ef4444':j.urgencia==='amarilla'?'#f59e0b':'#10b981';
   const hasSon=j.sonido&&j.sonido!=='silencio'&&j.sonido!=='null';
@@ -12257,7 +12501,9 @@ function _abrirProyector(idx){
       <div style="display:flex;gap:10px;align-items:center">
         ${hasSon?`<button class="btn-esc-sonido" onclick="_toggleSonidoEsc('${j.sonido}',this)" style="background:rgba(255,255,255,0.1);border:1px solid #444;color:#e0e0e0;border-radius:8px;padding:10px 18px;cursor:pointer;font-size:14px">🔊 Sonido</button>`:''}
         ${hasSon?`<div style="display:flex;align-items:center;gap:8px"><span style="font-size:12px;color:#888">🔈</span><input type="range" class="esc-vol-slider" min="0" max="1" step="0.05" value="0.75" oninput="_setVolumen(this.value)" style="width:90px;cursor:pointer;accent-color:#a78bfa" title="Volumen"><span style="font-size:12px;color:#888">🔊</span></div>`:''}
-        <button onclick="document.getElementById('modal-proyector-esc').remove();_stopSonidoEsc()" style="background:rgba(255,255,255,0.08);border:1px solid #444;color:#aaa;border-radius:8px;padding:10px 18px;cursor:pointer;font-size:14px">✕ Cerrar</button>
+        <span id="mon-conn" style="font-size:12px;color:#8b95a5">📱 Iniciando…</span>
+        <button onclick="_monMostrarControl()" style="background:rgba(124,92,255,0.18);border:1px solid #7c5cff;color:#c4b5fd;border-radius:8px;padding:10px 18px;cursor:pointer;font-size:14px">📱 Control remoto</button>
+        <button onclick="_cerrarProyector()" style="background:rgba(255,255,255,0.08);border:1px solid #444;color:#aaa;border-radius:8px;padding:10px 18px;cursor:pointer;font-size:14px">✕ Cerrar</button>
       </div>
     </div>
     <div id="esc-top-grid" style="display:grid;grid-template-columns:1fr auto;gap:16px;margin-bottom:20px;align-items:start">
@@ -12267,19 +12513,26 @@ function _abrirProyector(idx){
         <div style="font-size:16px;color:#aaa;margin-top:4px">${j.paciente?.edad||'?'} años · ${esc(j.paciente?.sexo||'')}</div>
         <div style="margin-top:12px;font-size:17px;font-style:italic;color:#ccc;border-top:1px solid #2a2a2a;padding-top:12px">"${esc(j.paciente?.motivo||'')}"</div>
       </div>
-      <div style="background:${c}20;border:2px solid ${c};border-radius:14px;padding:18px 26px;text-align:center;min-width:130px">
+      <div id="esc-urg-box" style="background:${c}20;border:2px solid ${c};border-radius:14px;padding:18px 26px;text-align:center;min-width:130px">
         <div style="font-size:11px;color:#888;letter-spacing:2px;text-transform:uppercase">URGENCIA</div>
-        <div style="font-size:34px;font-weight:900;color:${c};margin-top:4px">${(j.urgencia||'').toUpperCase()}</div>
+        <div id="esc-urg-txt" style="font-size:34px;font-weight:900;color:${c};margin-top:4px">${(j.urgencia||'').toUpperCase()}</div>
       </div>
     </div>
-    <div style="background:rgba(255,255,255,0.04);border:1px solid #2a2a2a;border-radius:14px;padding:16px 20px;margin-bottom:20px">
-      <div style="font-size:11px;color:#666;text-transform:uppercase;letter-spacing:1.5px;margin-bottom:12px">Signos vitales</div>
-      <div id="esc-vitals-grid" style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;border-top:1px solid #2a2a2a;padding-top:12px">
-        ${svBox('FC',j.svs?.fc,'bpm')}
-        ${svBox('TA',j.svs?.ta,'mmHg')}
-        ${svBox('FR',j.svs?.fr,'rpm')}
-        ${svBox('SatO₂',(j.svs?.sat||'?')+'%','')}
-        ${svBox('Temp',(j.svs?.temp||'?')+'°C','')}
+    <div style="background:#000;border:1px solid #2a2a2a;border-radius:14px;padding:14px 16px;margin-bottom:20px">
+      <style>@keyframes monblink{50%{opacity:.25}}.mon-al{color:#ef4444!important;animation:monblink .8s infinite}</style>
+      <div style="font-size:11px;color:#666;text-transform:uppercase;letter-spacing:1.5px;margin-bottom:8px">Monitor de paciente</div>
+      <div style="position:relative;height:230px;background:#000;border-radius:8px;overflow:hidden">
+        <canvas id="mon-canvas" style="display:block"></canvas>
+        <span style="position:absolute;left:8px;top:6px;font-size:11px;color:#22c55e;font-family:ui-monospace,monospace">II</span>
+        <span style="position:absolute;left:8px;top:54%;font-size:11px;color:#22d3ee;font-family:ui-monospace,monospace">SpO₂</span>
+        <span style="position:absolute;left:8px;top:80%;font-size:11px;color:#e5e7eb;font-family:ui-monospace,monospace">Resp</span>
+      </div>
+      <div id="esc-vitals-grid" style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;border-top:1px solid #222;margin-top:10px;padding-top:12px">
+        <div style="text-align:center;min-width:0"><div style="font-size:11px;color:#22c55e;letter-spacing:1.5px">FC <span style="color:#666">lpm</span></div><div id="mon-fc" class="esc-sv-val" style="font-size:44px;font-weight:800;color:#22c55e;font-family:ui-monospace,monospace;line-height:1.1">--</div></div>
+        <div style="text-align:center;min-width:0"><div style="font-size:11px;color:#22d3ee;letter-spacing:1.5px">SpO₂ <span style="color:#666">%</span></div><div id="mon-sat" class="esc-sv-val" style="font-size:44px;font-weight:800;color:#22d3ee;font-family:ui-monospace,monospace;line-height:1.1">--</div></div>
+        <div style="text-align:center;min-width:0"><div style="font-size:11px;color:#f87171;letter-spacing:1.5px">PA <span style="color:#666">mmHg</span></div><div id="mon-ta" class="esc-sv-val" style="font-size:34px;font-weight:800;color:#f87171;font-family:ui-monospace,monospace;line-height:1.3">--</div><div id="mon-pam" style="font-size:13px;color:#888;font-family:ui-monospace,monospace"></div></div>
+        <div style="text-align:center;min-width:0"><div style="font-size:11px;color:#facc15;letter-spacing:1.5px">FR <span style="color:#666">rpm</span></div><div id="mon-fr" class="esc-sv-val" style="font-size:44px;font-weight:800;color:#facc15;font-family:ui-monospace,monospace;line-height:1.1">--</div></div>
+        <div style="text-align:center;min-width:0"><div style="font-size:11px;color:#e5e7eb;letter-spacing:1.5px">T° <span style="color:#666">°C</span></div><div id="mon-temp" class="esc-sv-val" style="font-size:44px;font-weight:800;color:#e5e7eb;font-family:ui-monospace,monospace;line-height:1.1">--</div></div>
       </div>
     </div>
     <div id="esc-body-grid" style="display:grid;grid-template-columns:2fr 1fr;gap:16px;margin-bottom:20px">
@@ -12304,6 +12557,7 @@ function _abrirProyector(idx){
     </div>`:''}
   </div>`;
   document.body.appendChild(el);
+  _monIniciar(j);
 }
 
 // Respuesta directa (sin IA) para preguntas de dato puro sobre el curso vinculado al chat.
