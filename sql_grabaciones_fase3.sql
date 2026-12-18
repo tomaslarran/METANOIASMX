@@ -61,8 +61,15 @@ BEGIN
   SELECT c.id, c.sala_id, cam, d, h, 'pendiente' FROM unnest(s.camaras) AS cam
   ON CONFLICT (clase_id, camara) DO UPDATE
      SET sala_id = EXCLUDED.sala_id, desde = EXCLUDED.desde, hasta = EXCLUDED.hasta,
-         estado = 'pendiente', intentos = 0, error = NULL, updated_at = now()
-   WHERE grabaciones.estado IN ('pendiente','cancelada');
+         estado = 'pendiente', intentos = 0, error = NULL,
+         archivo = NULL, tamano_bytes = NULL, duracion_seg = NULL, url = NULL, updated_at = now()
+   WHERE grabaciones.estado IN ('pendiente','cancelada')
+      -- reprogramada: si cambió el tramo o la sala, una grabación ya terminada, sin video, con error o descartada
+      -- corresponde a otro horario y se vuelve a pedir. Las que están en curso (grabando/descargando/subiendo) no se tocan.
+      OR (grabaciones.estado IN ('listo','lista','sin_video','error','descartada')
+          AND (grabaciones.desde IS DISTINCT FROM EXCLUDED.desde
+               OR grabaciones.hasta IS DISTINCT FROM EXCLUDED.hasta
+               OR grabaciones.sala_id IS DISTINCT FROM EXCLUDED.sala_id));
 END $$;
 
 CREATE OR REPLACE FUNCTION public.trg_grabaciones_clase() RETURNS trigger
