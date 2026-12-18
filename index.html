@@ -12089,6 +12089,7 @@ let _cursoEscenarios=[];
 let _audioCtx=null;
 let _masterGain=null;
 let _audioStopFns=[];
+let _sonTok=0;
 
 function _initAudio(){
   if(!_audioCtx){
@@ -12106,6 +12107,7 @@ function _setVolumen(v){
 }
 
 function _stopSonidoEsc(){
+  _sonTok++;
   _audioStopFns.forEach(f=>{try{f();}catch(e){}});
   _audioStopFns=[];
   document.querySelectorAll('.btn-esc-sonido').forEach(b=>{b.textContent='🔊 Sonido';delete b.dataset.playing;});
@@ -12196,15 +12198,40 @@ function _playLungSoundEsc(tipo){
   _audioStopFns.push(()=>{stopped=true;});
 }
 
-function _toggleSonidoEsc(tipo,btn){
-  if(btn.dataset.playing){_stopSonidoEsc();return;}
-  _stopSonidoEsc();
-  btn.dataset.playing='1';btn.textContent='⏹ Parar';
+// Sonidos de auscultación REALES (grabaciones de un maniquí clínico, dataset HLS-CMDS, CC BY 4.0 — ver sonidos/LEEME.txt).
+const _SONIDOS_REALES={normal:'corazon_normal',corazon_normal:'corazon_normal',s3_galope:'s3_galope',s4:'s4',soplo_sistolico:'soplo_sistolico',soplo_sistolico_tardio:'soplo_sistolico_tardio',soplo_diastolico:'soplo_diastolico',taquicardia:'taquicardia',fibrilacion_auricular:'fibrilacion_auricular',bloqueo_av:'bloqueo_av',pulmon_normal:'pulmon_normal',sibilancias:'sibilancias',roncus:'roncus',frote_pleural:'frote_pleural',crepitantes:'crepitantes',rales:'crepitantes',crepitantes_gruesos:'crepitantes_gruesos'};
+const _SONIDOS_LISTA=[['corazon_normal','Corazón normal'],['s3_galope','S3 (galope)'],['s4','S4'],['soplo_sistolico','Soplo sistólico'],['soplo_sistolico_tardio','Soplo telesistólico'],['soplo_diastolico','Soplo diastólico'],['taquicardia','Taquicardia'],['fibrilacion_auricular','Fibrilación auricular'],['bloqueo_av','Bloqueo AV'],['pulmon_normal','Pulmón normal'],['sibilancias','Sibilancias'],['roncus','Roncus'],['frote_pleural','Frote pleural'],['crepitantes','Crepitantes finos'],['crepitantes_gruesos','Crepitantes gruesos']];
+const _sonBuf={};
+async function _sonCargar(f){
+  if(_sonBuf[f])return _sonBuf[f];
+  const r=await fetch(new URL('sonidos/'+f+'.wav',location.href).href);
+  if(!r.ok)throw new Error('sonido no disponible');
+  const ab=await r.arrayBuffer(),ctx=_initAudio();
+  _sonBuf[f]=await new Promise((ok,ko)=>ctx.decodeAudioData(ab,ok,ko));
+  return _sonBuf[f];
+}
+async function _playRealEsc(id){
+  const tok=_sonTok,ctx=_initAudio();
+  if(ctx.state==='suspended')ctx.resume();
+  const buf=await _sonCargar(_SONIDOS_REALES[id]);
+  if(tok!==_sonTok)return; // lo pararon mientras cargaba
+  const src=ctx.createBufferSource();src.buffer=buf;src.loop=true;
+  src.connect(_masterGain);src.start();
+  _audioStopFns.push(()=>{try{src.stop();}catch(e){}});
+}
+function _playSinteticoEsc(tipo){
   if(['normal','s3_galope','soplo_sistolico'].includes(tipo))_playHeartbeatEsc(tipo,72);
   else if(tipo==='taquicardia')_playHeartbeatEsc('normal',115);
   else if(tipo==='bradicardia')_playHeartbeatEsc('normal',45);
   else if(tipo==='sibilancias')_playLungSoundEsc('sibilancias');
   else if(tipo==='crepitantes'||tipo==='rales')_playLungSoundEsc('crepitantes');
+}
+function _toggleSonidoEsc(tipo,btn){
+  if(btn.dataset.playing){_stopSonidoEsc();return;}
+  _stopSonidoEsc();
+  btn.dataset.playing='1';btn.textContent='⏹ Parar';
+  if(_SONIDOS_REALES[tipo])_playRealEsc(tipo).catch(()=>{if(btn.dataset.playing)_playSinteticoEsc(tipo);});
+  else _playSinteticoEsc(tipo);
 }
 
 // ══ MONITOR DE PACIENTE EN VIVO (proyector + control remoto por celular / voz) ══
@@ -12340,7 +12367,8 @@ function _monEnviar(){
   try{m.ch.send({type:'broadcast',event:'st',payload:{
     titulo:m.j.titulo||'Escenario',paciente:m.j.paciente||{},
     estados:m.estados.map(e=>({id:e.id,nombre:e.nombre,descripcion:e.descripcion,disparadores:e.disparadores})),
-    actual:{estadoId:m.estadoId,svs:m.svs,ritmo:m.ritmo,beep:m.beep}}});}catch(e){}
+    sonidos:_SONIDOS_LISTA.map(x=>({id:x[0],etiqueta:x[1]})),
+    actual:{estadoId:m.estadoId,svs:m.svs,ritmo:m.ritmo,beep:m.beep,sonido:m.sonido||null}}});}catch(e){}
 }
 
 function _monCmd(p){
@@ -12352,6 +12380,9 @@ function _monCmd(p){
   }else if(p.t==='estado'){
     const e=m.estados.find(x=>x.id===String(p.id));
     if(e){m.estadoId=e.id;m.svs=Object.assign({},e.svs);m.ritmo=e.ritmo;m.urgencia=e.urgencia||m.urgencia;m.g.acc=0;}
+  }else if(p.t==='sonido'){
+    _stopSonidoEsc();m.sonido=null;
+    if(p.id&&_SONIDOS_REALES[p.id]){m.sonido=p.id;_playRealEsc(p.id).catch(()=>{});}
   }else if(p.t==='beep'){m.beep=!!p.on;if(m.beep){const c=_initAudio();if(c.state==='suspended')c.resume();}}
   else if(p.t==='restaurar'&&p.actual){
     const a=p.actual;if(a.svs)m.svs=Object.assign(m.svs,a.svs);if(a.ritmo&&_MON_RITMOS[a.ritmo])m.ritmo=a.ritmo;if(a.estadoId)m.estadoId=a.estadoId;m.beep=!!a.beep;
@@ -12555,6 +12586,7 @@ function _abrirProyector(idx){
       <div style="font-size:11px;color:#666;text-transform:uppercase;letter-spacing:1.5px;margin-bottom:12px">Preguntas para el grupo</div>
       ${preguntas}
     </div>`:''}
+    <div style="font-size:10px;color:#555;text-align:center;margin-top:28px">Sonidos de auscultación: HLS-CMDS (Torabi, Shirani y Reilly, 2025), grabaciones de maniquí clínico · licencia <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:#666">CC BY 4.0</a> · <a href="sonidos/LEEME.txt" target="_blank" rel="noopener" style="color:#666">detalle</a></div>
   </div>`;
   document.body.appendChild(el);
   _monIniciar(j);

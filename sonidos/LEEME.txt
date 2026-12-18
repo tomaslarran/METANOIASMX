@@ -1,0 +1,18 @@
+SONIDOS DE AUSCULTACIÓN (corazón y pulmón) — Metanoia SMX
+
+Origen: HLS-CMDS, "Heart and Lung Sounds Dataset Recorded from a Clinical Manikin using Digital Stethoscope".
+Autores: Yasaman Torabi, Shahram Shirani, James P. Reilly.
+Cita: Y. Torabi, S. Shirani and J. P. Reilly, "Descriptor: Heart and Lung Sounds Dataset Recorded from a
+Clinical Manikin using Digital Stethoscope (HLS-CMDS)", IEEE Data Descriptions, 2025.
+https://doi.org/10.1109/IEEEDATA.2025.3566012
+Descarga: https://archive.ics.uci.edu/dataset/1202
+Licencia: Creative Commons Atribución 4.0 Internacional (CC BY 4.0) https://creativecommons.org/licenses/by/4.0/
+(el dataset original está publicado con esa licencia; verificar en la página de UCI si cambia).
+
+Qué se modificó (permitido por la licencia, con aviso): de cada grabación original de 15 s se eligió una
+por tipo, se quitó la componente continua, se aplicó un filtro pasa-altos de 20 Hz, se recortó a un ciclo
+completo (corazón: latidos enteros; pulmón: 2 respiraciones) con una unión suave de 40 ms para que se
+repita sin cortes, y se normalizó el volumen. Formato: WAV mono, 4000 Hz, 16 bit.
+
+Son grabaciones de un maniquí clínico (no de pacientes), pensadas para simulación.
+La columna "origen" de catalogo.json indica el archivo original de cada sonido.

@@ -73,7 +73,7 @@ label.sw{display:flex;gap:8px;align-items:center;font-size:13px;color:#c9d1d9;ma
     </div>
     <div class="row" style="margin-top:8px"><button id="btnUndo" style="flex:1">↩ Deshacer última orden</button></div>
     <label class="sw"><input type="checkbox" id="continuo"> Escucha continua (la orden debe empezar con «monitor»)</label>
-    <div class="small" id="ayudaVoz">Ejemplos: «frecuencia cardíaca 120» · «saturación ochenta y cinco» · «presión 90 sobre 60» · «subí la frecuencia 10» · «fibrilación ventricular» · «pasá al estado 2» · «signos normales».</div>
+    <div class="small" id="ayudaVoz">Ejemplos: «frecuencia cardíaca 120» · «poné sibilancias» · «saturación ochenta y cinco» · «presión 90 sobre 60» · «subí la frecuencia 10» · «fibrilación ventricular» · «pasá al estado 2» · «signos normales».</div>
   </div>
 
   <div class="card" id="cardEstados">
@@ -84,6 +84,12 @@ label.sw{display:flex;gap:8px;align-items:center;font-size:13px;color:#c9d1d9;ma
   <div class="card">
     <h2>Signos vitales</h2>
     <div class="vit" id="vit"></div>
+  </div>
+
+  <div class="card">
+    <h2>🔊 Auscultación (se escucha en el proyector)</h2>
+    <div class="chips" id="sonidos"></div>
+    <div class="small">Las grabaciones son de un maniquí clínico (HLS-CMDS, CC BY 4.0). Por voz: «poné sibilancias», «escuchar soplo sistólico», «sin sonido».</div>
   </div>
 
   <div class="card">
@@ -147,6 +153,8 @@ function pintar(){
   // ritmos
   $('ritmos').innerHTML=Object.keys(RIT).map(r=>`<button class="chip ${a.ritmo===r?'act':''}" data-r="${r}">${esc(RIT[r])}</button>`).join('');
   $('ritmos').querySelectorAll('.chip').forEach(b=>b.onclick=()=>{undoPush();enviar({t:'set',ritmo:b.dataset.r});});
+  $('sonidos').innerHTML=(st.sonidos||[]).map(x=>`<button class="chip ${a.sonido===x.id?'act':''}" data-s="${esc(x.id)}">${esc(x.etiqueta)}</button>`).join('')+`<button class="chip" data-s="">⏹ Silencio</button>`;
+  $('sonidos').querySelectorAll('.chip').forEach(b=>b.onclick=()=>enviar({t:'sonido',id:b.dataset.s||null}));
   $('beep').checked=!!a.beep;
 }
 function undoPush(){ if(st&&st.actual) undoStack.push(JSON.parse(JSON.stringify(st.actual))); if(undoStack.length>20)undoStack.shift(); }
@@ -176,6 +184,7 @@ function aplicar(texto){
     if(a.tipo==='set')enviar({t:'set',svs:a.svs});
     else if(a.tipo==='ritmo')enviar({t:'set',ritmo:a.ritmo});
     else if(a.tipo==='estado')enviar({t:'estado',id:a.id});
+    else if(a.tipo==='sonido')enviar({t:'sonido',id:a.id});
     else if(a.tipo==='beep')enviar({t:'beep',on:a.on});
   });
   mostrar(texto,r.resumen,r.avisos);

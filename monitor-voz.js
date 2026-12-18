@@ -14,6 +14,25 @@
     st_elevado: 'Sinusal con elevación del ST (IAM)'
   };
 
+  var SONIDOS = [ // [id, patrón, exige palabra "sonido/escuchar/auscultar"]
+    ['crepitantes_gruesos', /\b(crepitantes|crepitos|rales) (gruesos|gruesas)\b/],
+    ['crepitantes', /\b(crepitantes|crepitos|rales)\b/],
+    ['sibilancias', /\b(sibilancias?|wheezing|silbidos)\b/],
+    ['roncus', /\b(roncus|ronquidos)\b/],
+    ['frote_pleural', /\bfrote( pleural)?\b/],
+    ['pulmon_normal', /\b(murmullo( vesicular)?|pulmon normal|pulmones normales|respiracion normal)\b/],
+    ['soplo_diastolico', /\bsoplo diastolico\b/],
+    ['soplo_sistolico_tardio', /\bsoplo (telesistolico|sistolico tardio)\b/],
+    ['soplo_sistolico', /\bsoplo( sistolico| mesosistolico)?\b/],
+    ['s3_galope', /\b(s3|s 3|tercer ruido|galope)\b/],
+    ['s4', /\b(s4|s 4|cuarto ruido)\b/],
+    ['bloqueo_av', /\bbloqueo( av| auriculoventricular)?\b/, true],
+    ['taquicardia', /\btaquicardia\b/, true],
+    ['fibrilacion_auricular', /\bfibrilacion auricular\b/, true],
+    ['corazon_normal', /\b(corazon normal|latidos normales|ruidos cardiacos normales|latido normal)\b/]
+  ];
+  var SONIDO_ETQ = { corazon_normal: 'Corazón normal', s3_galope: 'S3 (galope)', s4: 'S4', soplo_sistolico: 'Soplo sistólico', soplo_sistolico_tardio: 'Soplo telesistólico', soplo_diastolico: 'Soplo diastólico', taquicardia: 'Taquicardia', fibrilacion_auricular: 'Fibrilación auricular', bloqueo_av: 'Bloqueo AV', pulmon_normal: 'Pulmón normal', sibilancias: 'Sibilancias', roncus: 'Roncus', frote_pleural: 'Frote pleural', crepitantes: 'Crepitantes finos', crepitantes_gruesos: 'Crepitantes gruesos' };
+
   function norm(s) {
     return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
       .replace(/[¿?¡!.]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -176,9 +195,22 @@
 
     if (Object.keys(cambios).length) acciones.unshift({ tipo: 'set', svs: cambios });
 
-    // 6) Pitido
-    if (/\b(silencia\w*|sin pitido|apaga\w* (el )?(pitido|sonido)|callar)\b/.test(s)) { acciones.push({ tipo: 'beep', on: false }); resumen.push('Pitido apagado'); }
-    else if (/\b(activa\w* (el )?(pitido|sonido)|pitido|sonido del monitor|prende\w* (el )?(pitido|sonido))\b/.test(s)) { acciones.push({ tipo: 'beep', on: true }); resumen.push('Pitido encendido'); }
+    // 6) Sonidos de auscultación (grabaciones reales)
+    var intencion = /\b(sonido|sonidos|escuch\w*|auscult\w*|pone\w*|ruido|ruidos|reproduc\w*|hace\w* sonar)\b/.test(s);
+    var explicito = /\b(sonido|sonidos|escuch\w*|auscult\w*|ruido|ruidos)\b/.test(s);
+    var sonidoId = null;
+    if (intencion) {
+      for (var q = 0; q < SONIDOS.length; q++) {
+        if (SONIDOS[q][1].test(s) && (!SONIDOS[q][2] || explicito)) { sonidoId = SONIDOS[q][0]; break; }
+      }
+    }
+    var apagarSonido = /\b(sin sonido|sin ruidos?|silencia\w*|silencio|apaga\w* (el )?(sonido|ruidos?|auscultacion)|callar)\b/.test(s);
+    if (sonidoId && !apagarSonido) { acciones.push({ tipo: 'sonido', id: sonidoId }); resumen.push('Sonido: ' + SONIDO_ETQ[sonidoId]); }
+    else if (apagarSonido) { acciones.push({ tipo: 'sonido', id: null }); resumen.push('Sonido apagado'); }
+
+    // 7) Pitido del monitor
+    if (/\b(sin pitido|apaga\w* (el )?pitido|silencia\w*|apaga\w* (el )?sonido del monitor)\b/.test(s)) { acciones.push({ tipo: 'beep', on: false }); resumen.push('Pitido apagado'); }
+    else if (/\b(activa\w* (el )?pitido|prende\w* (el )?pitido|pitido|sonido del monitor)\b/.test(s)) { acciones.push({ tipo: 'beep', on: true }); resumen.push('Pitido encendido'); }
 
     if (!acciones.length && !avisos.length) avisos.push('No entendí la orden: "' + texto + '"');
     return { acciones: acciones, resumen: resumen, avisos: avisos, normalizado: s };

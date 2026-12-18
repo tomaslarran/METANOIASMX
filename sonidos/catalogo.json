@@ -1,0 +1,92 @@
+[
+ {
+  "id": "corazon_normal",
+  "archivo": "corazon_normal.wav",
+  "etiqueta": "Ruidos cardíacos normales",
+  "origen": "F_N_LLSB"
+ },
+ {
+  "id": "s3_galope",
+  "archivo": "s3_galope.wav",
+  "etiqueta": "Tercer ruido (S3, galope)",
+  "origen": "M_S3_LLSB"
+ },
+ {
+  "id": "s4",
+  "archivo": "s4.wav",
+  "etiqueta": "Cuarto ruido (S4)",
+  "origen": "M_S4_LUSB"
+ },
+ {
+  "id": "soplo_sistolico",
+  "archivo": "soplo_sistolico.wav",
+  "etiqueta": "Soplo mesosistólico",
+  "origen": "F_MSM_LLSB"
+ },
+ {
+  "id": "soplo_sistolico_tardio",
+  "archivo": "soplo_sistolico_tardio.wav",
+  "etiqueta": "Soplo telesistólico",
+  "origen": "F_LSM_LUSB"
+ },
+ {
+  "id": "soplo_diastolico",
+  "archivo": "soplo_diastolico.wav",
+  "etiqueta": "Soplo telediastólico",
+  "origen": "F_LDM_LLSB"
+ },
+ {
+  "id": "taquicardia",
+  "archivo": "taquicardia.wav",
+  "etiqueta": "Taquicardia",
+  "origen": "M_T_LUSB"
+ },
+ {
+  "id": "fibrilacion_auricular",
+  "archivo": "fibrilacion_auricular.wav",
+  "etiqueta": "Fibrilación auricular",
+  "origen": "M_AF_LC"
+ },
+ {
+  "id": "bloqueo_av",
+  "archivo": "bloqueo_av.wav",
+  "etiqueta": "Bloqueo AV",
+  "origen": "M_AVB_LLSB"
+ },
+ {
+  "id": "pulmon_normal",
+  "archivo": "pulmon_normal.wav",
+  "etiqueta": "Murmullo vesicular normal",
+  "origen": "M_N_LLA"
+ },
+ {
+  "id": "sibilancias",
+  "archivo": "sibilancias.wav",
+  "etiqueta": "Sibilancias",
+  "origen": "M_W_RMA"
+ },
+ {
+  "id": "roncus",
+  "archivo": "roncus.wav",
+  "etiqueta": "Roncus",
+  "origen": "F_R_RLA"
+ },
+ {
+  "id": "frote_pleural",
+  "archivo": "frote_pleural.wav",
+  "etiqueta": "Frote pleural",
+  "origen": "F_PR_LUA"
+ },
+ {
+  "id": "crepitantes",
+  "archivo": "crepitantes.wav",
+  "etiqueta": "Crepitantes finos",
+  "origen": "M_FC_LUA"
+ },
+ {
+  "id": "crepitantes_gruesos",
+  "archivo": "crepitantes_gruesos.wav",
+  "etiqueta": "Crepitantes gruesos",
+  "origen": "M_CC_RLA"
+ }
+]
