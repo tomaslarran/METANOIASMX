@@ -198,15 +198,27 @@ $('btnTxt').onclick=()=>{const t=$('txt').value.trim();if(t){aplicar(t);$('txt')
 $('txt').addEventListener('keydown',e=>{if(e.key==='Enter')$('btnTxt').click();});
 
 // ── Voz (Web Speech API del navegador) ──
-// Tocar para empezar, tocar para terminar. Escucha de corrido (no se corta en las pausas), aplica cada frase al
-// terminarla, y se apaga sola tras 8 s sin hablar para no tomar la charla del aula.
+// Android/PC (Chrome): tocar para empezar y tocar para terminar, escucha de corrido, retoma sola.
+// iPhone (Safari): una frase por toque (Safari no permite escucha continua ni reiniciarla sin tocar), corta sola al terminar de hablar.
+// En los dos casos el botón solo dice «Escuchando» cuando el navegador confirmó que el micrófono arrancó.
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-const IDLE_MS=8000;
-let rec=null,quiere=false,modoContinuo=false,idleT=null,prevFinal='',interim='',deteniendo=false,motivoOff='';
+const IOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const UNA_VEZ=IOS;
+let LANG=((navigator.language||'').toLowerCase().startsWith('es'))?navigator.language:'es-AR';
+const IDLE_MS=UNA_VEZ?10000:8000;
+let rec=null,quiere=false,modoContinuo=false,idleT=null,arranqueT=null,prevFinal='',interim='',deteniendo=false,motivoOff='',arranco=false,reintentoLang=false;
 function setMic(estado,msg){
   const m=$('mic');m.classList.toggle('on',estado==='on');
-  m.textContent=estado==='on'?'🔴 Escuchando… tocá para terminar':estado==='fin'?'⏳ Terminando…':'🎤 Tocar y hablar';
+  m.textContent=estado==='on'?(UNA_VEZ?'🔴 Hablá ahora… (tocá para cortar)':'🔴 Escuchando… tocá para terminar'):estado==='ini'?'⏳ Iniciando micrófono…':estado==='fin'?'⏳ Terminando…':'🎤 Tocar y hablar';
   $('estadoMic').textContent=msg||'';
+}
+function textoError(e){
+  if(e==='service-not-allowed')return IOS?'El iPhone tiene el dictado desactivado. Activalo en Ajustes → General → Teclado → «Activar dictado» (y Siri debe estar activo). Después volvé a probar.':'El navegador no permite el reconocimiento de voz en este momento.';
+  if(e==='not-allowed')return IOS?'Safari no tiene permiso para el micrófono. Tocá «aA» en la barra de direcciones → Configuración del sitio web → Micrófono → Permitir. Después recargá la página.':'Permití el micrófono en el navegador (candado de la barra de direcciones).';
+  if(e==='no-speech')return 'No escuché nada. Tocá y hablá apenas veas «Hablá ahora».';
+  if(e==='audio-capture')return 'No encuentro el micrófono.';
+  if(e==='network')return 'El reconocimiento de voz necesita internet. Probá de nuevo.';
+  return 'Error de voz: '+e;
 }
 function reiniciarIdle(){
   clearTimeout(idleT);
@@ -224,7 +236,12 @@ function procesarFrase(txt){
   }else aplicar(n);
 }
 function crearRec(){
-  const r=new SR();r.lang='es-AR';r.interimResults=true;r.continuous=true;r.maxAlternatives=1;
+  const r=new SR();r.lang=LANG;r.interimResults=true;r.continuous=!UNA_VEZ;r.maxAlternatives=1;
+  r.onstart=()=>{
+    arranco=true;clearTimeout(arranqueT);
+    setMic('on',UNA_VEZ?'Decí la orden completa; se aplica sola cuando termines.':(modoContinuo?'Decí «monitor» y la orden.':'Hablá normal; cada frase se aplica sola.'));
+    reiniciarIdle();
+  };
   r.onresult=ev=>{
     let parcial='';
     for(let i=ev.resultIndex;i<ev.results.length;i++){
@@ -236,45 +253,63 @@ function crearRec(){
     reiniciarIdle();
   };
   r.onerror=e=>{
-    if(e.error==='not-allowed'||e.error==='service-not-allowed'){quiere=false;mostrar('',[],['Permití el micrófono en el navegador (candado de la barra de direcciones).']);}
-    else if(e.error==='network'){quiere=false;mostrar('',[],['El reconocimiento de voz necesita internet. Probá de nuevo.']);}
-    else if(e.error==='audio-capture'){quiere=false;mostrar('',[],['No encuentro el micrófono.']);}
+    clearTimeout(arranqueT);
+    if(e.error==='language-not-supported'&&LANG!=='es-ES'){LANG='es-ES';reintentoLang=true;return;} // el iPhone no tiene es-AR: se prueba con es-ES
+    if(e.error==='aborted')return;
+    if(e.error==='no-speech'&&!UNA_VEZ)return; // en Chrome sigue escuchando
+    quiere=false;
+    mostrar('',[],[textoError(e.error)]);
   };
   r.onend=()=>{
-    if(quiere&&!deteniendo){ setTimeout(()=>{ if(quiere){ try{rec=crearRec();rec.start();}catch(_){ } } },250); return; } // el navegador corta solo: se retoma
+    clearTimeout(arranqueT);
+    if(reintentoLang){reintentoLang=false;try{rec=crearRec();rec.start();return;}catch(_){ }}
+    if(!UNA_VEZ&&quiere&&!deteniendo){ setTimeout(()=>{ if(quiere){ try{rec=crearRec();rec.start();}catch(_){ } } },250); return; } // Chrome corta solo: se retoma
     if(interim.trim()){procesarFrase(interim);interim='';}   // lo último que se dijo y no llegó a "final"
-    clearTimeout(idleT);deteniendo=false;setMic('off',motivoOff);
+    quiere=false;clearTimeout(idleT);deteniendo=false;setMic('off',motivoOff);
   };
   return r;
 }
 function iniciar(){
-  quiere=true;prevFinal='';interim='';deteniendo=false;motivoOff='';
+  quiere=true;prevFinal='';interim='';deteniendo=false;motivoOff='';arranco=false;reintentoLang=false;
   rec=crearRec();
-  try{rec.start();setMic('on',modoContinuo?'Decí «monitor» y la orden.':'Hablá normal; cada frase se aplica sola.');reiniciarIdle();}
-  catch(e){quiere=false;mostrar('',[],['No pude iniciar el micrófono: '+e.message]);}
+  setMic('ini','');
+  try{rec.start();}
+  catch(e){quiere=false;setMic('off','');mostrar('',[],['No pude iniciar el micrófono: '+e.message]);return;}
+  // si el navegador no confirma que arrancó, se avisa en vez de quedar «escuchando» en falso
+  clearTimeout(arranqueT);
+  arranqueT=setTimeout(()=>{
+    if(arranco||!quiere)return;
+    quiere=false;try{rec.abort();}catch(_){ }
+    setMic('off','');
+    mostrar('',[],[IOS?'Safari no arrancó el micrófono. Revisá: 1) Ajustes → General → Teclado → «Activar dictado» encendido, 2) permiso de micrófono para este sitio (aA → Configuración del sitio web), 3) que no estés en modo ahorro o con otra app usando el micrófono.':'El navegador no arrancó el micrófono. Revisá el permiso del sitio.']);
+  },4000);
 }
 function detener(porSilencio){
   if(!rec)return;
-  quiere=false;deteniendo=true;clearTimeout(idleT);
+  quiere=false;deteniendo=true;clearTimeout(idleT);clearTimeout(arranqueT);
   motivoOff=porSilencio?'Se apagó por silencio. Tocá para volver a hablar.':'';
-  setMic('fin',porSilencio?'Se apagó por silencio.':'');
+  setMic('fin',motivoOff);
   // se deja correr un instante para no cortar la última palabra
-  setTimeout(()=>{ try{rec.stop();}catch(_){ deteniendo=false;setMic('off',''); } },porSilencio?0:500);
-  setTimeout(()=>{ if(deteniendo){deteniendo=false;setMic('off',motivoOff);} },3500); // por las dudas, nunca queda "terminando"
-  if(porSilencio)$('estadoMic').textContent='Se apagó por silencio. Tocá para volver a hablar.';
+  setTimeout(()=>{ try{rec.stop();}catch(_){ deteniendo=false;setMic('off',motivoOff); } },porSilencio?0:400);
+  setTimeout(()=>{ if(deteniendo){ try{rec.abort();}catch(_){ } if(interim.trim()){procesarFrase(interim);interim='';} deteniendo=false;setMic('off',motivoOff);} },3000); // nunca queda «terminando»
 }
 if(!SR){
   $('mic').disabled=true;$('mic').textContent='🎤 Este navegador no tiene reconocimiento de voz';$('mic').style.background='#262d38';
-  $('ayudaVoz').textContent='Usá Chrome (Android/PC) o Safari (iPhone) para hablar. Mientras tanto podés escribir las órdenes en el cuadro de texto.';
+  $('ayudaVoz').textContent=(IOS?'En iPhone abrí esta página en Safari (no desde una app o pantalla de inicio). ':'Usá Chrome (Android/PC) o Safari (iPhone). ')+'Mientras tanto podés escribir las órdenes en el cuadro de texto.';
   $('continuo').disabled=true;
 }else{
   $('mic').addEventListener('click',()=>{ if(deteniendo)return; if(quiere)detener(false); else iniciar(); });
   $('mic').addEventListener('contextmenu',e=>e.preventDefault());
-  $('continuo').onchange=e=>{
-    modoContinuo=e.target.checked;
-    if(modoContinuo){ if(!quiere)iniciar(); else setMic('on','Decí «monitor» y la orden.'); }
-    else if(quiere)detener(false);
-  };
+  if(UNA_VEZ){
+    $('continuo').disabled=true;$('continuo').parentElement.style.opacity='.45';
+    $('ayudaVoz').textContent='En iPhone: tocá el botón, esperá «Hablá ahora» y decí la orden completa (ej. «saturación ochenta y cinco»). Una orden por toque. '+$('ayudaVoz').textContent;
+  }else{
+    $('continuo').onchange=e=>{
+      modoContinuo=e.target.checked;
+      if(modoContinuo){ if(!quiere)iniciar(); else setMic('on','Decí «monitor» y la orden.'); }
+      else if(quiere)detener(false);
+    };
+  }
 }
 
 $('btnCon').onclick=()=>conectar($('cod').value);
