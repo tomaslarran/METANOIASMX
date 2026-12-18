@@ -65,6 +65,9 @@ serve(async (req) => {
     formData.append("file", new Blob([bytes], { type: mime }), `audio.${ext}`);
     formData.append("model", "whisper-large-v3");
     formData.append("language", "es");
+    formData.append("temperature", "0");
+    // Vocabulario del dominio: ayuda a que Whisper acierte términos médicos y evita que "invente" texto en los silencios.
+    formData.append("prompt", "Conversación en español rioplatense sobre diseño de cursos de simulación médica: escenarios clínicos, signos vitales, saturación, frecuencia cardíaca, debriefing, OSATS, PEARLS, residentes, instructores, maniquí.");
 
     const tr = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
       method: "POST",
@@ -77,7 +80,9 @@ serve(async (req) => {
     }
     const trData = await tr.json();
     const text = (trData.text || "").trim();
-    if (!text) return new Response(JSON.stringify({ error: "No se pudo entender el audio" }), { status: 200, headers: { ...cors, "Content-Type": "application/json" } });
+    // Whisper a veces alucina frases de "relleno" cuando casi no hay voz: se descartan
+    const alucinacion = /^(¡?gracias por (ver|mirar)[^.]*\.?|subtítulos[^.]*\.?|suscríbete[^.]*\.?|amara\.org[^.]*|\.+)$/i.test(text);
+    if (!text || alucinacion) return new Response(JSON.stringify({ error: "No se pudo entender el audio (casi no hay voz). Acercate al micrófono y volvé a probar." }), { status: 200, headers: { ...cors, "Content-Type": "application/json" } });
 
     return new Response(JSON.stringify({ text }), { headers: { ...cors, "Content-Type": "application/json" } });
   } catch (e) {

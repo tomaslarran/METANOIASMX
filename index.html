@@ -11293,45 +11293,115 @@ async function adjuntarArchivoCursoIA(input){
 }
 
 // ── Grabación de audio para el chat con el agente de cursos ──
+// Graba con MediaRecorder y transcribe con la función transcribir-audio (Whisper). Pensado para charlas largas:
+// muestra tiempo y nivel de entrada en vivo, no pierde el final de la frase, corta solo a los 5 minutos y
+// se apaga si cerrás el asistente.
 let _cursoIARecorder=null;
 let _cursoIAChunks=[];
 let _cursoIAStream=null;
+let _cursoIAMic={busy:false,t0:0,tick:null,ctx:null,an:null,max:0,auto:null,forzar:null};
 
 async function toggleGrabacionCursoIA(){
-  if(_cursoIARecorder&&_cursoIARecorder.state==="recording"){
-    _cursoIARecorder.stop();
-    return;
-  }
+  const M=_cursoIAMic;
+  if(M.busy)return;
+  if(_cursoIARecorder&&_cursoIARecorder.state==="recording"){_detenerGrabacionCursoIA();return;}
   if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==="undefined"){
     toast("Tu navegador no soporta grabación de audio","err");
     return;
   }
+  M.busy=true;
   try{
-    _cursoIAStream=await navigator.mediaDevices.getUserMedia({audio:true});
+    _cursoIAStream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
   }catch(e){
+    M.busy=false;
     toast("No se pudo acceder al micrófono: "+e.message,"err");
     return;
   }
   _cursoIAChunks=[];
-  const mimeType=MediaRecorder.isTypeSupported("audio/webm")?"audio/webm":(MediaRecorder.isTypeSupported("audio/mp4")?"audio/mp4":"");
-  _cursoIARecorder=mimeType?new MediaRecorder(_cursoIAStream,{mimeType}):new MediaRecorder(_cursoIAStream);
-  _cursoIARecorder.ondataavailable=e=>{if(e.data.size>0)_cursoIAChunks.push(e.data);};
-  _cursoIARecorder.onstop=async()=>{
-    _cursoIAStream?.getTracks().forEach(t=>t.stop());
+  const mimeType=MediaRecorder.isTypeSupported("audio/webm;codecs=opus")?"audio/webm;codecs=opus":(MediaRecorder.isTypeSupported("audio/webm")?"audio/webm":(MediaRecorder.isTypeSupported("audio/mp4")?"audio/mp4":""));
+  const rec=mimeType?new MediaRecorder(_cursoIAStream,{mimeType,audioBitsPerSecond:64000}):new MediaRecorder(_cursoIAStream);
+  _cursoIARecorder=rec;
+  rec.ondataavailable=e=>{if(e.data&&e.data.size>0)_cursoIAChunks.push(e.data);};
+  rec.onstop=async()=>{
+    if(rec._fin)return;rec._fin=true;
+    clearTimeout(M.forzar);
+    _limpiarMicCursoIA();
     _setGrabandoCursoIAUI(false);
-    const blob=new Blob(_cursoIAChunks,{type:_cursoIARecorder.mimeType||"audio/webm"});
+    M.busy=false;
+    if(rec._abortada)return;
+    const blob=new Blob(_cursoIAChunks,{type:rec.mimeType||"audio/webm"});
     if(blob.size<1000){toast("Audio muy corto, intentá de nuevo","inf");return;}
+    if(M.max<0.012){toast("El micrófono casi no captó sonido. Acercate, subí el volumen de entrada o revisá que sea el micrófono correcto.","err");return;}
     await _transcribirAudioCursoIA(blob);
   };
-  _cursoIARecorder.start();
+  // medidor de nivel de entrada (para ver que realmente está captando)
+  try{
+    M.ctx=new(window.AudioContext||window.webkitAudioContext)();
+    M.an=M.ctx.createAnalyser();M.an.fftSize=512;
+    M.ctx.createMediaStreamSource(_cursoIAStream).connect(M.an);
+  }catch(e){M.ctx=null;M.an=null;}
+  M.max=0;M.t0=Date.now();
+  rec.start(1000);   // entrega datos cada segundo: si algo falla al cortar, no se pierde lo grabado
   _setGrabandoCursoIAUI(true);
+  M.tick=setInterval(_tickMicCursoIA,120);
+  M.auto=setTimeout(()=>{toast("Pasaron 5 minutos: corto la grabación y transcribo","inf");_detenerGrabacionCursoIA();},300000);
+  M.busy=false;
+}
+
+function _tickMicCursoIA(){
+  const M=_cursoIAMic,btn=document.getElementById("btn-curso-ia-mic");
+  let nivel=0;
+  if(M.an){
+    const d=new Uint8Array(M.an.fftSize);M.an.getByteTimeDomainData(d);
+    let sum=0;for(let i=0;i<d.length;i++){const v=(d[i]-128)/128;sum+=v*v;}
+    nivel=Math.sqrt(sum/d.length);
+    if(nivel>M.max)M.max=nivel;
+  }
+  if(btn){
+    const sg=Math.floor((Date.now()-M.t0)/1000);
+    btn.textContent="⏹ "+Math.floor(sg/60)+":"+String(sg%60).padStart(2,"0");
+    btn.style.boxShadow="0 0 0 "+Math.min(7,Math.round(nivel*60))+"px rgba(239,68,68,.35)";
+  }
+}
+
+// Cortar: se espera un instante para no comerse el final de la última palabra
+function _detenerGrabacionCursoIA(){
+  const M=_cursoIAMic,rec=_cursoIARecorder;
+  if(!rec||rec.state!=="recording"||M.busy)return;
+  M.busy=true;
+  clearTimeout(M.auto);
+  const btn=document.getElementById("btn-curso-ia-mic");
+  if(btn)btn.textContent="…";
+  setTimeout(()=>{
+    try{rec.requestData();}catch(e){}
+    try{rec.stop();}catch(e){}
+    // si por algún motivo no llega el evento de corte, se fuerza para que nunca quede grabando
+    M.forzar=setTimeout(()=>{if(M.busy){try{rec.onstop&&rec.onstop();}catch(e){}}},3000);
+  },700);
+}
+
+function _limpiarMicCursoIA(){
+  const M=_cursoIAMic;
+  clearInterval(M.tick);clearTimeout(M.auto);
+  try{_cursoIAStream&&_cursoIAStream.getTracks().forEach(t=>t.stop());}catch(e){}
+  try{M.ctx&&M.ctx.close();}catch(e){}
+  _cursoIAStream=null;M.ctx=null;M.an=null;
+  const btn=document.getElementById("btn-curso-ia-mic");
+  if(btn)btn.style.boxShadow="";
+}
+
+// Si se cierra el asistente con el micrófono prendido, se apaga y se descarta
+function _abortarGrabacionCursoIA(){
+  const rec=_cursoIARecorder;
+  if(rec&&rec.state==="recording"){rec._abortada=true;try{rec.stop();}catch(e){}}
+  _limpiarMicCursoIA();_setGrabandoCursoIAUI(false);_cursoIAMic.busy=false;
 }
 
 function _setGrabandoCursoIAUI(on){
   const btn=document.getElementById("btn-curso-ia-mic");
   const input=document.getElementById("curso-ia-input");
   if(btn){
-    btn.textContent=on?"⏹":"🎤";
+    if(!on)btn.textContent="🎤";
     btn.style.color=on?"#EF4444":"";
     btn.style.borderColor=on?"#EF4444":"";
     btn.title=on?"Detener grabación":"Grabar audio";
@@ -11631,6 +11701,7 @@ async function _recordatorioGuardarAvance(){
 }
 // Cerrar el asistente sin perder el avance
 async function cerrarCursoIA(){
+  try{_abortarGrabacionCursoIA();}catch(e){}
   try{
     if(cursoIAChatId)await _autoguardarChatCurso();
     else if(_avanceChatCurso().significativo){
@@ -12298,7 +12369,7 @@ function _monNormEsc(j){
   const base=Object.assign({fc:'80',ta:'120/80',fr:'16',sat:'98',temp:'36.8'},j.svs||{});
   const r0=_MON_RITMOS[j.ritmo]?j.ritmo:'sinusal';
   let est=Array.isArray(j.estados)?j.estados.filter(e=>e&&e.id!=null):[];
-  est=est.map((e,i)=>({id:String(e.id),nombre:e.nombre||('Estado '+(i+1)),descripcion:e.descripcion||'',svs:Object.assign({},base,e.svs||{}),ritmo:_MON_RITMOS[e.ritmo]?e.ritmo:r0,urgencia:e.urgencia||j.urgencia,disparadores:Array.isArray(e.disparadores)?e.disparadores.filter(d=>d&&d.si&&d.pasa_a!=null):[]}));
+  est=est.map((e,i)=>({id:String(e.id),nombre:e.nombre||('Estado '+(i+1)),descripcion:e.descripcion||'',svs:Object.assign({},base,e.svs||{}),ritmo:_MON_RITMOS[e.ritmo]?e.ritmo:r0,urgencia:e.urgencia||j.urgencia,sonido:(e.sonido==='silencio'||e.sonido==='null')?'silencio':(_SONIDOS_REALES[e.sonido]?e.sonido:undefined),disparadores:Array.isArray(e.disparadores)?e.disparadores.filter(d=>d&&d.si&&d.pasa_a!=null):[]}));
   if(!est.length)est=[{id:'inicial',nombre:'Estado inicial',descripcion:'',svs:base,ritmo:r0,urgencia:j.urgencia,disparadores:[]}];
   const ini=est.some(e=>e.id===String(j.estado_inicial))?String(j.estado_inicial):est[0].id;
   return{estados:est,inicial:ini};
@@ -12366,26 +12437,33 @@ function _monEnviar(){
   const m=_mon;if(!m||!m.ch||!m.listo)return;
   try{m.ch.send({type:'broadcast',event:'st',payload:{
     titulo:m.j.titulo||'Escenario',paciente:m.j.paciente||{},
-    estados:m.estados.map(e=>({id:e.id,nombre:e.nombre,descripcion:e.descripcion,disparadores:e.disparadores})),
+    estados:m.estados.map(e=>({id:e.id,nombre:e.nombre,descripcion:e.descripcion,disparadores:e.disparadores,sonido:e.sonido||null})),
     sonidos:_SONIDOS_LISTA.map(x=>({id:x[0],etiqueta:x[1]})),
     actual:{estadoId:m.estadoId,svs:m.svs,ritmo:m.ritmo,beep:m.beep,sonido:m.sonido||null}}});}catch(e){}
 }
 
+const _MON_PARO=['fibrilacion_ventricular','asistolia'];
+// Cambia (o apaga) el sonido de auscultación que sale por el proyector y lo deja anotado en el estado del monitor
+function _monSetSonido(id){
+  const m=_mon;if(!m)return;
+  _stopSonidoEsc();m.sonido=null;
+  if(id&&_SONIDOS_REALES[id]){m.sonido=id;_playRealEsc(id).catch(()=>{});}
+}
 function _monCmd(p){
   const m=_mon;if(!m)return;
   if(p.t==='hola'){m.conectado=true;const b=document.getElementById('mon-conn');if(b){b.textContent='📱 Control conectado';b.style.color='#34d399';}_monEnviar();return;}
   if(p.t==='set'){
     if(p.svs&&typeof p.svs==='object'){['fc','ta','fr','sat','temp'].forEach(k=>{if(p.svs[k]!=null)m.svs[k]=String(p.svs[k]).slice(0,8);});}
-    if(p.ritmo&&_MON_RITMOS[p.ritmo]){m.ritmo=p.ritmo;m.g.acc=0;}
+    if(p.ritmo&&_MON_RITMOS[p.ritmo]){m.ritmo=p.ritmo;m.g.acc=0;if(_MON_PARO.includes(p.ritmo)&&m.sonido)_monSetSonido(null);}
   }else if(p.t==='estado'){
     const e=m.estados.find(x=>x.id===String(p.id));
-    if(e){m.estadoId=e.id;m.svs=Object.assign({},e.svs);m.ritmo=e.ritmo;m.urgencia=e.urgencia||m.urgencia;m.g.acc=0;}
-  }else if(p.t==='sonido'){
-    _stopSonidoEsc();m.sonido=null;
-    if(p.id&&_SONIDOS_REALES[p.id]){m.sonido=p.id;_playRealEsc(p.id).catch(()=>{});}
-  }else if(p.t==='beep'){m.beep=!!p.on;if(m.beep){const c=_initAudio();if(c.state==='suspended')c.resume();}}
+    if(e){m.estadoId=e.id;m.svs=Object.assign({},e.svs);m.ritmo=e.ritmo;m.urgencia=e.urgencia||m.urgencia;m.g.acc=0;
+      if(e.sonido==='silencio')_monSetSonido(null);
+      else if(e.sonido)_monSetSonido(e.sonido);
+      else if(_MON_PARO.includes(e.ritmo)&&m.sonido)_monSetSonido(null);}
+  }else if(p.t==='sonido'){_monSetSonido(p.id);}else if(p.t==='beep'){m.beep=!!p.on;if(m.beep){const c=_initAudio();if(c.state==='suspended')c.resume();}}
   else if(p.t==='restaurar'&&p.actual){
-    const a=p.actual;if(a.svs)m.svs=Object.assign(m.svs,a.svs);if(a.ritmo&&_MON_RITMOS[a.ritmo])m.ritmo=a.ritmo;if(a.estadoId)m.estadoId=a.estadoId;m.beep=!!a.beep;
+    const a=p.actual;if(a.svs)m.svs=Object.assign(m.svs,a.svs);if(a.ritmo&&_MON_RITMOS[a.ritmo])m.ritmo=a.ritmo;if(a.estadoId)m.estadoId=a.estadoId;m.beep=!!a.beep;if('sonido' in a&&(a.sonido||null)!==(m.sonido||null))_monSetSonido(a.sonido);
   }
   m.tgt=_monSvsNum(m.svs);
   _monUrgencia();_monEnviar();
