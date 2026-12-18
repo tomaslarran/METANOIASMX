@@ -9286,6 +9286,8 @@ async function diplomaCanvasBase64(datos){
   });
 }
 
+// Texto «instructores» del mail del diploma: nombres de los firmantes (antes usaba una variable `instructor` que ya no existía y el envío fallaba)
+function _textoFirmantesMail(firmantes){return(firmantes||[]).map(f=>f.nombre).filter(Boolean).join(" · ");}
 async function enviarDiplomaEmail(inscId,cursoId,btnEl){
   if(!(await _certificadosAprobadosOk(cursoId)))return;
   if(btnEl){btnEl.disabled=true;btnEl.textContent="Enviando...";}
@@ -9300,7 +9302,7 @@ async function enviarDiplomaEmail(inscId,cursoId,btnEl){
     toast("Generando diploma...","inf");
     const base64=await diplomaCanvasBase64({nombre,dni:a.dni||"",matricula:a.matricula||"",curso:(curso.nombre||"").toUpperCase(),fecha,firmantes,duracionHoras:curso.duracion_horas,numero:inscId.slice(-8).toUpperCase()});
     toast("Enviando email...","inf");
-    const res=await fetch(`${SB}/functions/v1/enviar-diplomas`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},body:JSON.stringify({email:a.email,nombre,curso:curso.nombre||"",instructores:instructor,fecha,diploma_base64:base64})});
+    const res=await fetch(`${SB}/functions/v1/enviar-diplomas`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},body:JSON.stringify({email:a.email,nombre,curso:curso.nombre||"",instructores:_textoFirmantesMail(firmantes),fecha,diploma_base64:base64})});
     const data=await res.json();
     if(data.error)throw new Error(data.error);
     await sb(`inscripciones?id=eq.${inscId}`,{method:"PATCH",body:JSON.stringify({certificado_emitido:true})});
@@ -9330,7 +9332,7 @@ async function enviarTodosLosDiplomas(cursoId){
         const nombre=`${a.nombre||""} ${a.apellido||""}`.trim();
         if(btn)btn.textContent=`Enviando ${enviados+1}/${conEmail.length}...`;
         const base64=await diplomaCanvasBase64({nombre,dni:a.dni||"",matricula:a.matricula||"",curso:(curso.nombre||"").toUpperCase(),fecha,firmantes,duracionHoras:curso.duracion_horas,numero:i.id.slice(-8).toUpperCase()});
-        const res=await fetch(`${SB}/functions/v1/enviar-diplomas`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},body:JSON.stringify({email:a.email,nombre,curso:curso.nombre,instructores:instructor,fecha,diploma_base64:base64})});
+        const res=await fetch(`${SB}/functions/v1/enviar-diplomas`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${authToken||KEY}`},body:JSON.stringify({email:a.email,nombre,curso:curso.nombre,instructores:_textoFirmantesMail(firmantes),fecha,diploma_base64:base64})});
         const data=await res.json();
         if(!data.error){
           await sb(`inscripciones?id=eq.${i.id}`,{method:"PATCH",body:JSON.stringify({certificado_emitido:true})});
