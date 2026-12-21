@@ -28,7 +28,7 @@ const cors = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 const J = { ...cors, "Content-Type": "application/json" };
-const BUCKETS = ["impuestos-vep", "Facturas", "oportunidades", "extractos-bancarios"];
+const BUCKETS = ["impuestos-vep", "Facturas", "oportunidades", "extractos-bancarios", "biblioteca"];
 
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });

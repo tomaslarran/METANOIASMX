@@ -1053,6 +1053,10 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M10 9h4"/><path d="M12 7v4"/></svg>
             Programa MSP
           </div>
+          <div class="sitem comu-visible inst-visible logi-visible" onclick="goPage('biblioteca',this)" id="nav-biblioteca">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            Biblioteca y programas
+          </div>
           <div class="sitem comu-visible inst-visible" onclick="goPage('cursos',this)" id="nav-cursos" style="justify-content:space-between">
             <span style="display:flex;align-items:center;gap:9px">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
@@ -3131,6 +3135,15 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
   </div>
   <div id="msp-body"></div>
 </div>
+
+<div id="pg-biblioteca" style="display:none">
+  <div class="pg-header">
+    <div><div class="pg-title">Biblioteca y programas</div><div class="pg-title-sub">Contrato con el Ministerio, programas de residencias y material de lectura · el agente de cursos trabaja sobre los resúmenes y cita la página</div></div>
+    <div id="bib-acciones"></div>
+  </div>
+  <div id="bib-body"></div>
+</div>
+<div class="mov" id="modal-bib" onclick="if(event.target===this&&_movDown===this)closeModal('modal-bib')"><div class="modal" style="max-width:780px"><div id="bib-modal-body"></div></div></div>
 
 <div id="pg-rubros" style="display:none">
   <div class="pg-header">
@@ -6902,6 +6915,417 @@ function expandGroupOf(el){
     localStorage.setItem('sg-'+g.id,'0');
   }
 }
+// ══ BIBLIOTECA Y PROGRAMAS ══════════════════════════════════════════════════════════════════════
+// Contrato con el Ministerio, programa de residencias (Excel), programas por residencia/práctica y biblioteca general.
+// Cada documento: archivo en el bucket privado «biblioteca» + texto por página (búsqueda) + resumen (lo lee el agente de cursos).
+// Enlace a una página concreta: bibAbrir(docId,pagina) · en el chat se escribe como [Título, p. 12](#bib:<docId>:12).
+const _BIB_COLS={
+  contrato_ministerio:{n:"Contrato con el Ministerio",ic:"📑",vis:"admin"},
+  programa_residencias:{n:"Programa de residencias (Excel)",ic:"📊",vis:"admin_instructor"},
+  programa_practica:{n:"Programa por residencia / práctica",ic:"🩺",vis:"admin_instructor"},
+  biblioteca:{n:"Biblioteca",ic:"📚",vis:"todos"}
+};
+const _BIB_VIS={todos:"Todo el equipo",admin_instructor:"Administradores e instructores",admin:"Solo administradores"};
+const _BIB_CATS=["Libro","Guía clínica","Artículo","Protocolo","Manual","Norma / marco legal","Presentación","Otro"];
+let _bib={docs:[],cursos:[],instr:[],clases:[],tab:"programas",q:"",res:null,cat:"",fInst:"",fRes:"",fInstr:"",fq:"",cargado:false};
+
+function _bibEsAdmin(){return loggedUser?.rol==="admin"}
+function _bibVePrograma(){return ["admin","instructor"].includes(loggedUser?.rol)}
+function _bibKB(n){n=Number(n)||0;return n>=1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB"}
+function _bibEsPdf(d){return /pdf/i.test(d?.mime||"")||/\.pdf$/i.test(d?.archivo_nombre||d?.archivo_path||"")}
+
+async function loadBiblioteca(){
+  const el=document.getElementById("bib-body");if(!el)return;
+  if(!_bibVePrograma()&&_bib.tab==="programas")_bib.tab="biblioteca";
+  el.innerHTML='<div class="empty">Cargando…</div>';
+  try{
+    _bib.docs=await sb("biblioteca_documentos?select=*&order=created_at.desc");
+    if(_bibEsAdmin()){
+      [_bib.cursos,_bib.instr]=await Promise.all([
+        sb(`cursos?select=id,nombre,msp_hospital,msp_residencia&linea_negocio=eq.${encodeURIComponent("MSP / Convenio")}&order=nombre`).catch(()=>[]),
+        sb("instructores?select=id,nombre,apellido&activo=eq.true&order=apellido").catch(()=>[])]);
+    }
+    _bib.cargado=true;
+  }catch(e){
+    const falta=/biblioteca_|PGRST205|does not exist/i.test(String(e.message||e));
+    el.innerHTML=`<div class="empty">${falta?"Falta correr <b>sql_biblioteca.sql</b> en Supabase.":"No se pudo cargar: "+esc(String(e.message||e))}</div>`;return;
+  }
+  renderBiblioteca();
+}
+function renderBiblioteca(){
+  const el=document.getElementById("bib-body"),ac=document.getElementById("bib-acciones");if(!el)return;
+  const tabs=[];
+  if(_bibVePrograma())tabs.push(["programas","📘 Programas y contrato"]);
+  tabs.push(["biblioteca","📚 Biblioteca"]);
+  if(!tabs.some(t=>t[0]===_bib.tab))_bib.tab=tabs[0][0];
+  if(ac)ac.innerHTML=_bibEsAdmin()?`<button class="btn pri" onclick="bibNuevo('${_bib.tab==="programas"?"programa_practica":"biblioteca"}')">＋ Subir documento</button>`:"";
+  el.innerHTML=`<div class="fbar" style="margin-bottom:14px">${tabs.map(([k,t])=>`<button class="fb${_bib.tab===k?" on":""}" onclick="_bib.tab='${k}';renderBiblioteca()">${t}</button>`).join("")}</div><div id="bib-tab"></div>`;
+  if(_bib.tab==="programas")_bibTabProgramas();else _bibTabBiblioteca();
+}
+function _bibEstadoBadges(d){
+  const t=d.texto_estado==="listo"?`<span class="badge" style="background:rgba(16,185,129,.15);color:#059669" title="Texto indexado: se puede buscar y citar">🔎 ${d.paginas||0} pág.</span>`
+    :d.texto_estado==="sin_texto"?`<span class="badge" style="background:rgba(217,119,6,.15);color:#D97706" title="Sin texto legible (¿escaneado?): no se puede buscar dentro">sin texto</span>`
+    :d.texto_estado==="error"?`<span class="badge" style="background:rgba(220,38,38,.12);color:#DC2626">error de texto</span>`
+    :`<span class="badge" style="background:var(--bg3);color:var(--tx3)">indexando…</span>`;
+  const r=d.resumen_estado==="aprobado"?`<span class="badge" style="background:rgba(16,185,129,.15);color:#059669">resumen ✓</span>`
+    :d.resumen_estado==="borrador"?`<span class="badge" style="background:rgba(217,119,6,.15);color:#D97706">resumen borrador</span>`
+    :`<span class="badge" style="background:var(--bg3);color:var(--tx3)">sin resumen</span>`;
+  const v=!d.vigente?`<span class="badge" style="background:var(--bg3);color:var(--tx4)">no vigente</span>`:"";
+  return t+" "+r+" "+v;
+}
+function _bibTarjeta(d){
+  const col=_BIB_COLS[d.coleccion]||{};
+  const sub=[d.autor,d.categoria,d.version?"v"+d.version:"",_bibKB(d.tamano_bytes)].filter(Boolean).join(" · ");
+  return `<div style="border:1px solid var(--b);border-radius:10px;padding:11px 13px;background:var(--bg2);display:flex;gap:10px;align-items:flex-start;${d.vigente?"":"opacity:.6"}">
+    <div style="font-size:22px">${col.ic||"📄"}</div>
+    <div style="flex:1;min-width:0">
+      <div style="font-weight:600;font-size:13px;cursor:pointer" onclick="bibDetalle('${d.id}')">${esc(d.titulo)}</div>
+      <div style="font-size:11px;color:var(--tx3);margin:2px 0 6px">${esc(sub)}</div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:7px">${_bibEstadoBadges(d)}</div>
+      <div style="display:flex;gap:6px"><button class="btn sm pri" onclick="bibAbrir('${d.id}')">Abrir</button><button class="btn sm sec" onclick="bibDetalle('${d.id}')">${_bibEsAdmin()?"Editar":"Ver resumen"}</button></div>
+    </div></div>`;
+}
+function _bibSeccion(titulo,colec,vacio,btn){
+  const l=_bib.docs.filter(d=>d.coleccion===colec);
+  return `<div style="margin-bottom:22px"><div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><div style="font-weight:700;font-size:14px">${titulo}</div>${_bibEsAdmin()?`<button class="btn sm sec" onclick="bibNuevo('${colec}')">＋ ${btn}</button>`:""}</div>
+    ${l.length?`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px">${l.map(_bibTarjeta).join("")}</div>`:`<div style="font-size:12px;color:var(--tx3);padding:8px 0">${vacio}</div>`}</div>`;
+}
+function _bibTabProgramas(){
+  const el=document.getElementById("bib-tab");if(!el)return;
+  const progs=_bib.docs.filter(d=>d.coleccion==="programa_practica");
+  const uniq=a=>[...new Set(a.filter(Boolean))].sort((x,y)=>String(x).localeCompare(String(y),"es"));
+  const inst=uniq(progs.map(d=>d.institucion)),instr=uniq(progs.map(d=>d.instructor_nombre)),resi=uniq(progs.map(d=>_bibResidencia(d)));
+  const q=_bib.fq.trim().toLowerCase();
+  const lista=progs.filter(d=>(!_bib.fInst||d.institucion===_bib.fInst)&&(!_bib.fRes||_bibResidencia(d)===_bib.fRes)&&(!_bib.fInstr||d.instructor_nombre===_bib.fInstr)
+    &&(!q||[d.titulo,d.institucion,_bibResidencia(d),d.instructor_nombre,d.autor].join(" ").toLowerCase().includes(q)));
+  const sel=(id,v,ops,ph,fn)=>`<select class="fs" style="max-width:190px" onchange="${fn}">${`<option value="">${ph}</option>`+ops.map(o=>`<option value="${esc(o)}"${o===v?" selected":""}>${esc(o)}</option>`).join("")}</select>`;
+  // Cobertura: residencias del convenio que todavía no tienen programa cargado
+  let cobertura="";
+  if(_bibEsAdmin()&&_bib.cursos.length){
+    const con=new Set(progs.map(d=>d.curso_id).filter(Boolean));
+    const sin=_bib.cursos.filter(c=>!con.has(c.id));
+    cobertura=`<div style="font-size:12px;color:var(--tx3);margin-bottom:10px">Residencias con programa cargado: <b>${_bib.cursos.length-sin.length}</b> de <b>${_bib.cursos.length}</b>${sin.length?` · <a href="#" onclick="event.preventDefault();bibSinPrograma()">ver las ${sin.length} que faltan</a>`:""}</div>`;
+  }
+  el.innerHTML=
+    _bibSeccion("📑 Contrato con el Ministerio","contrato_ministerio","Todavía no se cargó el contrato.","Subir contrato")+
+    _bibSeccion("📊 Programa de residencias (Excel)","programa_residencias","Todavía no se cargó el Excel del programa.","Subir Excel")+
+    `<div><div style="font-weight:700;font-size:14px;margin-bottom:8px">🩺 Programas por residencia y práctica</div>${cobertura}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        <input class="fi" style="max-width:220px" placeholder="Buscar…" value="${esc(_bib.fq)}" oninput="_bib.fq=this.value;clearTimeout(window._bibQT);window._bibQT=setTimeout(()=>{_bibTabProgramas();const i=document.querySelector('#bib-tab input.fi');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}},250)">
+        ${sel("fi",_bib.fInst,inst,"Todas las instituciones","_bib.fInst=this.value;_bibTabProgramas()")}
+        ${sel("fr",_bib.fRes,resi,"Todas las residencias","_bib.fRes=this.value;_bibTabProgramas()")}
+        ${sel("fn",_bib.fInstr,instr,"Todos los instructores","_bib.fInstr=this.value;_bibTabProgramas()")}
+        ${(_bib.fInst||_bib.fRes||_bib.fInstr||_bib.fq)?`<button class="btn sm sec" onclick="_bib.fInst=_bib.fRes=_bib.fInstr=_bib.fq='';_bibTabProgramas()">Limpiar</button>`:""}
+      </div>
+      ${lista.length?`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:var(--tx3);text-align:left;border-bottom:1px solid var(--b)"><th style="padding:6px">Programa</th><th style="padding:6px">Institución</th><th style="padding:6px">Residencia</th><th style="padding:6px">Práctica</th><th style="padding:6px">Instructor</th><th style="padding:6px">Estado</th><th></th></tr></thead><tbody>
+      ${lista.map(d=>`<tr style="border-bottom:1px solid var(--b2)${d.vigente?"":";opacity:.6"}"><td style="padding:6px;font-weight:600;cursor:pointer" onclick="bibDetalle('${d.id}')">${esc(d.titulo)}${d.version?` <span style="color:var(--tx3);font-weight:400">v${esc(d.version)}</span>`:""}</td><td style="padding:6px">${esc(d.institucion||"—")}</td><td style="padding:6px">${esc(_bibResidencia(d)||"—")}</td><td style="padding:6px">${esc(_bibPractica(d)||"—")}</td><td style="padding:6px">${esc(d.instructor_nombre||"—")}</td><td style="padding:6px">${_bibEstadoBadges(d)}</td><td style="padding:6px;white-space:nowrap"><button class="btn sm pri" onclick="bibAbrir('${d.id}')">Abrir</button></td></tr>`).join("")}
+      </tbody></table></div>`:`<div style="font-size:12px;color:var(--tx3);padding:8px 0">${progs.length?"Ningún programa coincide con los filtros.":"Todavía no hay programas cargados. Con «＋ Subir documento» podés cargarlos de a uno o varios a la vez."}</div>`}
+    </div>`;
+}
+function _bibResidencia(d){const c=_bib.cursos.find(x=>x.id===d.curso_id);return c?(c.msp_residencia||c.nombre):""}
+function _bibPractica(d){if(!d.clase_id)return "";const c=_bib.clases.find(x=>x.id===d.clase_id);return c?c.nombre:"(práctica asociada)"}
+function bibSinPrograma(){
+  const con=new Set(_bib.docs.filter(d=>d.coleccion==="programa_practica").map(d=>d.curso_id).filter(Boolean));
+  const sin=_bib.cursos.filter(c=>!con.has(c.id));
+  const por={};sin.forEach(c=>{(por[c.msp_hospital||"Sin institución"]=por[c.msp_hospital||"Sin institución"]||[]).push(c.msp_residencia||c.nombre)});
+  document.getElementById("bib-modal-body").innerHTML=`<div class="mt">Residencias sin programa cargado (${sin.length})</div>
+    <div style="max-height:60vh;overflow:auto;font-size:12px">${Object.keys(por).sort().map(h=>`<div style="font-weight:700;margin:8px 0 3px">${esc(h)}</div><div style="color:var(--tx2)">${por[h].sort().map(esc).join(" · ")}</div>`).join("")}</div>
+    <div class="mf"><button class="btn sec" onclick="closeModal('modal-bib')">Cerrar</button></div>`;
+  openModal("modal-bib");
+}
+
+// ── Biblioteca general: búsqueda por título y por contenido ──
+function _bibTabBiblioteca(){
+  const el=document.getElementById("bib-tab");if(!el)return;
+  const q=_bib.q.trim().toLowerCase();
+  const base=_bib.docs.filter(d=>d.coleccion==="biblioteca"&&d.vigente);
+  const cats=[...new Set(base.map(d=>d.categoria).filter(Boolean))].sort();
+  const lista=base.filter(d=>(!_bib.cat||d.categoria===_bib.cat)&&(!q||[d.titulo,d.autor,d.categoria,d.descripcion].join(" ").toLowerCase().includes(q)));
+  el.innerHTML=`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+      <input class="fi" id="bib-q" style="flex:1;min-width:220px;max-width:420px" placeholder="Buscar por título, autor o dentro del texto…" value="${esc(_bib.q)}" onkeydown="if(event.key==='Enter')bibBuscar()" oninput="_bib.q=this.value;if(!this.value){_bib.res=null;_bibTabBiblioteca()}">
+      <button class="btn pri" onclick="bibBuscar()">🔎 Buscar en el texto</button>
+      <select class="fs" style="max-width:190px" onchange="_bib.cat=this.value;_bibTabBiblioteca()"><option value="">Todas las categorías</option>${cats.map(c=>`<option value="${esc(c)}"${c===_bib.cat?" selected":""}>${esc(c)}</option>`).join("")}</select>
+    </div>
+    ${_bib.res?_bibResultados():""}
+    ${lista.length?`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px">${lista.map(_bibTarjeta).join("")}</div>`:`<div class="empty">${base.length?"Ningún documento coincide.":"La biblioteca está vacía."}</div>`}`;
+}
+function _bibResaltar(s){return esc(s).replace(/&lt;&lt;/g,"<mark>").replace(/&gt;&gt;/g,"</mark>")}
+function _bibResultados(){
+  const r=_bib.res;
+  if(r.error)return `<div style="color:var(--re);font-size:12px;margin-bottom:12px">${esc(r.error)}</div>`;
+  if(!r.filas.length)return `<div style="font-size:12px;color:var(--tx3);margin-bottom:12px">No hay coincidencias dentro del texto para «${esc(r.q)}».</div>`;
+  return `<div style="margin-bottom:16px"><div style="font-size:12px;color:var(--tx3);margin-bottom:6px">${r.filas.length} coincidencia${r.filas.length===1?"":"s"} dentro del texto para «${esc(r.q)}»</div>
+    ${r.filas.map(f=>`<div style="border:1px solid var(--b);border-radius:8px;padding:8px 11px;margin-bottom:6px;background:var(--bg2);cursor:pointer" onclick="bibAbrir('${f.doc_id}',${Number(f.pagina)||1})">
+      <div style="font-size:12px;font-weight:600">${esc(f.titulo)} <span style="color:var(--tx3);font-weight:400">· ${esc(f.etiqueta||("p. "+f.pagina))}</span></div>
+      <div style="font-size:12px;color:var(--tx2);margin-top:2px">…${_bibResaltar(f.fragmento)}…</div></div>`).join("")}</div>`;
+}
+async function bibBuscar(){
+  const q=(document.getElementById("bib-q")?.value||_bib.q||"").trim();_bib.q=q;
+  if(!q){_bib.res=null;_bibTabBiblioteca();return}
+  try{
+    const filas=await sb("rpc/biblioteca_buscar",{method:"POST",body:JSON.stringify({q,colecciones:_bib.tab==="programas"?["contrato_ministerio","programa_residencias","programa_practica"]:["biblioteca"],lim:40})});
+    _bib.res={q,filas:filas||[]};
+  }catch(e){_bib.res={q,filas:[],error:/biblioteca_buscar|PGRST202/i.test(String(e.message||e))?"Falta correr sql_biblioteca.sql en Supabase.":"No se pudo buscar: "+String(e.message||e)}}
+  _bibTabBiblioteca();
+}
+
+// ── Abrir un documento (en una página concreta si es PDF). También lo usa el chat con [texto](#bib:<id>:<página>) ──
+async function bibAbrir(id,pagina){
+  let d=_bib.docs.find(x=>x.id===id);
+  if(!d){try{[d]=await sb(`biblioteca_documentos?select=*&id=eq.${encodeURIComponent(id)}`)}catch(_){}}
+  if(!d){toast("No encontré ese documento (o no tenés acceso)","err");return}
+  const w=window.open("","_blank");
+  try{
+    let url=await urlFirmada(d.archivo_path,d.archivo_bucket||"biblioteca");
+    if(pagina&&_bibEsPdf(d))url+="#page="+Number(pagina);
+    if(w)w.location.href=url;else window.open(url,"_blank");
+  }catch(e){if(w)w.close();toast("No se pudo abrir el archivo","err")}
+}
+// Los enlaces del chat «#bib:<id>:<página>» abren el documento en esa página
+document.addEventListener("click",ev=>{
+  const a=ev.target.closest&&ev.target.closest('a[href^="#bib:"]');if(!a)return;
+  ev.preventDefault();const [,id,p]=a.getAttribute("href").split(":");bibAbrir(id,p?Number(p):undefined);
+});
+
+// ── Extracción de texto (sin IA, en el navegador) ──
+const _bibLimpio=s=>String(s||"").replace(/\u0000/g,"").replace(/[ \t]+/g," ").replace(/\s*\n\s*/g,"\n").trim();
+async function _bibExtraer(file,progreso){
+  const nom=file.name.toLowerCase();
+  if(nom.endsWith(".pdf")){
+    await _extCargarPdfJs();
+    const doc=await pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise;
+    const out=[];
+    for(let p=1;p<=doc.numPages;p++){
+      const tc=await (await doc.getPage(p)).getTextContent();
+      out.push({pagina:p,etiqueta:null,texto:_bibLimpio(tc.items.map(i=>i.str+(i.hasEOL?"\n":" ")).join(""))});
+      if(progreso&&p%10===0)progreso(`Leyendo el PDF… página ${p} de ${doc.numPages}`);
+    }
+    return {paginas:doc.numPages,items:out};
+  }
+  if(nom.endsWith(".docx")){
+    await _loadMammoth();
+    const t=_bibLimpio((await mammoth.extractRawText({arrayBuffer:await file.arrayBuffer()})).value);
+    const out=[];let n=1,buf="";
+    for(const par of t.split(/\n/)){
+      if(buf.length+par.length>3500&&buf){out.push({pagina:n++,etiqueta:"Sección "+(n-1),texto:buf.trim()});buf=""}
+      buf+=par+"\n";
+    }
+    if(buf.trim())out.push({pagina:n,etiqueta:"Sección "+n,texto:buf.trim()});
+    return {paginas:out.length,items:out};
+  }
+  if(/\.(xlsx|xls|csv)$/.test(nom)){
+    if(!window.XLSX)throw new Error("No cargó el lector de Excel");
+    const wb=XLSX.read(await file.arrayBuffer(),{type:"array"});
+    const out=[];let n=1;
+    for(const hoja of wb.SheetNames){
+      const filas=XLSX.utils.sheet_to_json(wb.Sheets[hoja],{header:1,raw:false,defval:""}).filter(r=>r.some(c=>String(c).trim()));
+      for(let i=0;i<filas.length;i+=60){
+        out.push({pagina:n++,etiqueta:`Hoja «${hoja}»${filas.length>60?` · filas ${i+1}-${Math.min(i+60,filas.length)}`:""}`,
+          texto:_bibLimpio(filas.slice(i,i+60).map(r=>r.map(c=>String(c).replace(/\s+/g," ").trim()).join(" | ")).join("\n"))});
+      }
+    }
+    return {paginas:out.length,items:out};
+  }
+  return {paginas:null,items:[]};   // doc viejo, pptx, imágenes…: se guarda el archivo sin texto
+}
+async function _bibIndexar(docId,file,progreso){
+  let r;
+  try{r=await _bibExtraer(file,progreso)}catch(e){
+    console.warn("bib extraer:",e);await sb(`biblioteca_documentos?id=eq.${docId}`,{method:"PATCH",body:JSON.stringify({texto_estado:"error",updated_at:new Date().toISOString()})});return "error";
+  }
+  const items=r.items.filter(i=>i.texto);
+  const estado=items.reduce((s,i)=>s+i.texto.length,0)<200?"sin_texto":"listo";
+  await sb(`biblioteca_paginas?doc_id=eq.${docId}`,{method:"DELETE"}).catch(()=>{});
+  for(let i=0;i<items.length;i+=40){
+    if(progreso)progreso(`Guardando el texto… ${Math.min(i+40,items.length)} de ${items.length}`);
+    await sb("biblioteca_paginas",{method:"POST",body:JSON.stringify(items.slice(i,i+40).map(x=>({doc_id:docId,pagina:x.pagina,etiqueta:x.etiqueta,texto:x.texto})))});
+  }
+  await sb(`biblioteca_documentos?id=eq.${docId}`,{method:"PATCH",body:JSON.stringify({texto_estado:estado,paginas:r.paginas,updated_at:new Date().toISOString()})});
+  return estado;
+}
+
+// ── Subir uno o varios documentos ──
+async function bibNuevo(coleccion){
+  if(!_bibEsAdmin())return;
+  if(!_bib.cursos.length)_bib.cursos=await sb(`cursos?select=id,nombre,msp_hospital,msp_residencia&linea_negocio=eq.${encodeURIComponent("MSP / Convenio")}&order=nombre`).catch(()=>[]);
+  if(!_bib.instr.length)_bib.instr=await sb("instructores?select=id,nombre,apellido&activo=eq.true&order=apellido").catch(()=>[]);
+  const hosp=[...new Set(_bib.cursos.map(c=>c.msp_hospital).filter(Boolean))].sort();
+  document.getElementById("bib-modal-body").innerHTML=`<div class="mt">Subir documento</div>
+    <div class="form-grid">
+      <div class="fg form-full"><label class="fl">Dónde va *</label><select class="fs" id="bu-col" onchange="_bibUpCol()">${Object.entries(_BIB_COLS).map(([k,v])=>`<option value="${k}"${k===coleccion?" selected":""}>${v.ic} ${v.n}</option>`).join("")}</select></div>
+      <div class="fg form-full"><label class="fl">Archivo(s) * <span style="font-weight:400;color:var(--tx3)">PDF, Word, Excel · hasta 100 MB · se pueden elegir varios</span></label><input class="fi" id="bu-file" type="file" multiple accept=".pdf,.docx,.doc,.xlsx,.xls,.csv,.pptx,.txt,.epub" onchange="_bibUpArchivos()"></div>
+      <div class="fg form-full" id="bu-tit-w"><label class="fl">Título</label><input class="fi" id="bu-tit" placeholder="Si lo dejás vacío se usa el nombre del archivo"></div>
+      <div class="fg"><label class="fl">Autor / fuente</label><input class="fi" id="bu-aut"></div>
+      <div class="fg"><label class="fl">Versión</label><input class="fi" id="bu-ver" placeholder="Ej: 1.5"></div>
+      <div class="fg" id="bu-cat-w"><label class="fl">Categoría</label><input class="fi" id="bu-cat" list="bu-cats" placeholder="Libro, guía, artículo…"><datalist id="bu-cats">${_BIB_CATS.map(c=>`<option value="${c}">`).join("")}</datalist></div>
+      <div class="fg"><label class="fl">Quién puede verlo</label><select class="fs" id="bu-vis">${Object.entries(_BIB_VIS).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select></div>
+      <div id="bu-prog" class="form-full" style="display:none;grid-column:1/-1">
+        <div style="font-size:11px;color:var(--tx3);margin-bottom:6px">Asociar el programa (opcional, se puede completar después)</div>
+        <div class="form-grid">
+          <div class="fg"><label class="fl">Institución</label><select class="fs" id="bu-inst" onchange="_bibUpInst()"><option value="">—</option>${hosp.map(h=>`<option value="${esc(h)}">${esc(h)}</option>`).join("")}</select></div>
+          <div class="fg"><label class="fl">Residencia</label><select class="fs" id="bu-curso" onchange="_bibUpCurso()"><option value="">—</option></select></div>
+          <div class="fg"><label class="fl">Práctica</label><select class="fs" id="bu-clase"><option value="">— (todo el programa)</option></select></div>
+          <div class="fg"><label class="fl">Instructor</label><input class="fi" id="bu-instr" list="bu-instrs" placeholder="Nombre del instructor"><datalist id="bu-instrs">${_bib.instr.map(i=>`<option value="${esc((i.nombre||"")+" "+(i.apellido||""))}">`).join("")}</datalist></div>
+        </div>
+      </div>
+    </div>
+    <div id="bu-estado" style="font-size:12px;color:var(--tx3);min-height:18px;margin-top:8px"></div>
+    <div class="mf"><button class="btn sec" id="bu-cancel" onclick="closeModal('modal-bib')">Cancelar</button><button class="btn pri" id="bu-go" onclick="bibSubir()">Subir</button></div>`;
+  openModal("modal-bib");
+  _bibUpCol();_bibUpInst();
+}
+function _bibUpCol(){
+  const c=document.getElementById("bu-col").value;
+  document.getElementById("bu-vis").value=_BIB_COLS[c].vis;
+  document.getElementById("bu-prog").style.display=c==="programa_practica"?"block":"none";
+  document.getElementById("bu-cat-w").style.display=c==="biblioteca"?"":"none";
+}
+function _bibUpArchivos(){
+  const n=document.getElementById("bu-file").files.length;
+  document.getElementById("bu-tit-w").style.display=n>1?"none":"";
+}
+function _bibUpInst(){
+  const h=document.getElementById("bu-inst")?.value||"";
+  const cs=_bib.cursos.filter(c=>!h||c.msp_hospital===h);
+  document.getElementById("bu-curso").innerHTML=`<option value="">—</option>`+cs.map(c=>`<option value="${c.id}">${esc(c.msp_residencia||c.nombre)}${h?"":" · "+esc(c.msp_hospital||"")}</option>`).join("");
+  _bibUpCurso();
+}
+async function _bibUpCurso(){
+  const id=document.getElementById("bu-curso")?.value,sel=document.getElementById("bu-clase");
+  if(!sel)return;
+  sel.innerHTML='<option value="">— (todo el programa)</option>';
+  if(!id)return;
+  try{
+    _bib.clases=await sb(`curso_clases?select=id,nombre,fecha,instructor_ids&curso_id=eq.${id}&order=fecha`);
+    sel.innerHTML+=_bib.clases.map(c=>`<option value="${c.id}">${esc(c.nombre||"Práctica")}${c.fecha?" · "+fmt(String(c.fecha).slice(0,10)):""}</option>`).join("");
+  }catch(_){}
+  // Sugerir el instructor titular del curso si el campo está vacío
+  const ii=document.getElementById("bu-instr");
+  if(ii&&!ii.value){
+    try{
+      const r=await sb(`curso_instructores?select=rol,instructores(nombre,apellido)&curso_id=eq.${id}`);
+      const t=(r||[]).find(x=>x.rol==="titular")||(r||[])[0];
+      if(t?.instructores)ii.value=`${t.instructores.nombre||""} ${t.instructores.apellido||""}`.trim();
+    }catch(_){}
+  }
+}
+async function bibSubir(){
+  const files=[...(document.getElementById("bu-file").files||[])];
+  if(!files.length){toast("Elegí al menos un archivo","err");return}
+  const grande=files.find(f=>f.size>104857600);
+  if(grande){toast(`«${grande.name}» supera los 100 MB`,"err");return}
+  const v=id=>(document.getElementById(id)?.value||"").trim();
+  const col=v("bu-col"),est=document.getElementById("bu-estado"),btn=document.getElementById("bu-go");
+  const cursoId=v("bu-curso")||null,cur=_bib.cursos.find(c=>c.id===cursoId);
+  btn.disabled=true;document.getElementById("bu-cancel").disabled=true;
+  const fallos=[];let ok=0;
+  for(let i=0;i<files.length;i++){
+    const f=files[i],pref=files.length>1?`(${i+1}/${files.length}) `:"";
+    try{
+      est.textContent=`${pref}Subiendo «${f.name}»…`;
+      const seguro=f.name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Za-z0-9._-]+/g,"_");
+      const path=`${col}/${(crypto.randomUUID?crypto.randomUUID():Date.now()+""+i)}/${seguro}`;
+      const up=await _subirStorage("biblioteca",path,f);
+      if(!up.ok)throw new Error("subida: "+up.error);
+      const [d]=await sb("biblioteca_documentos",{method:"POST",body:JSON.stringify({
+        coleccion:col,titulo:(files.length===1&&v("bu-tit"))||f.name.replace(/\.[^.]+$/,"").replace(/[_]+/g," "),
+        autor:v("bu-aut")||null,version:v("bu-ver")||null,categoria:col==="biblioteca"?(v("bu-cat")||null):null,visibilidad:v("bu-vis")||"todos",
+        institucion:col==="programa_practica"?(v("bu-inst")||cur?.msp_hospital||null):null,curso_id:col==="programa_practica"?cursoId:null,
+        clase_id:col==="programa_practica"?(v("bu-clase")||null):null,instructor_nombre:col==="programa_practica"?(v("bu-instr")||null):null,
+        archivo_bucket:"biblioteca",archivo_path:path,archivo_nombre:f.name,mime:f.type||null,tamano_bytes:f.size,subido_por:loggedUser?.nombre||null})});
+      const e=await _bibIndexar(d.id,f,t=>{est.textContent=pref+t});
+      ok++;if(e!=="listo")fallos.push(`${f.name}: ${e==="sin_texto"?"sin texto legible (¿escaneado?), se guardó el archivo":"no se pudo leer el texto, se guardó el archivo"}`);
+    }catch(e){fallos.push(`${f.name}: ${String(e.message||e)}`)}
+  }
+  closeModal("modal-bib");
+  toast(ok?`${ok} documento${ok===1?"":"s"} subido${ok===1?"":"s"}${fallos.length?" (con avisos, ver la consola)":""}`:"No se pudo subir",ok?"ok":"err");
+  if(fallos.length)console.warn("Biblioteca:",fallos);
+  loadBiblioteca();
+}
+
+// ── Detalle / edición ──
+async function bibDetalle(id){
+  const d=_bib.docs.find(x=>x.id===id);if(!d)return;
+  const adm=_bibEsAdmin(),dis=adm?"":" disabled";
+  if(adm&&d.curso_id&&d.coleccion==="programa_practica"&&!_bib.clases.some(c=>c.id===d.clase_id)&&d.clase_id){
+    _bib.clases=await sb(`curso_clases?select=id,nombre,fecha,instructor_ids&curso_id=eq.${d.curso_id}&order=fecha`).catch(()=>_bib.clases);
+  }
+  const hosp=[...new Set(_bib.cursos.map(c=>c.msp_hospital).filter(Boolean))].sort();
+  document.getElementById("bib-modal-body").innerHTML=`<div class="mt">${esc(d.titulo)}</div>
+    <div style="font-size:11px;color:var(--tx3);margin-bottom:8px">${(_BIB_COLS[d.coleccion]||{}).ic||""} ${(_BIB_COLS[d.coleccion]||{}).n||""} · ${esc(d.archivo_nombre||"")} · ${_bibKB(d.tamano_bytes)} · subido ${fmt(String(d.created_at).slice(0,10))}${d.subido_por?" por "+esc(d.subido_por):""}</div>
+    <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px">${_bibEstadoBadges(d)}</div>
+    <div class="form-grid">
+      <div class="fg form-full"><label class="fl">Título</label><input class="fi" id="bd-tit" value="${esc(d.titulo)}"${dis}></div>
+      <div class="fg"><label class="fl">Autor / fuente</label><input class="fi" id="bd-aut" value="${esc(d.autor||"")}"${dis}></div>
+      <div class="fg"><label class="fl">Versión</label><input class="fi" id="bd-ver" value="${esc(d.version||"")}"${dis}></div>
+      ${d.coleccion==="biblioteca"?`<div class="fg"><label class="fl">Categoría</label><input class="fi" id="bd-cat" list="bu-cats" value="${esc(d.categoria||"")}"${dis}><datalist id="bu-cats">${_BIB_CATS.map(c=>`<option value="${c}">`).join("")}</datalist></div>`:""}
+      ${adm?`<div class="fg"><label class="fl">Quién puede verlo</label><select class="fs" id="bd-vis">${Object.entries(_BIB_VIS).map(([k,v])=>`<option value="${k}"${k===d.visibilidad?" selected":""}>${v}</option>`).join("")}</select></div>`:""}
+      ${d.coleccion==="programa_practica"?`
+        <div class="fg"><label class="fl">Institución</label><select class="fs" id="bd-inst"${dis}><option value="">—</option>${hosp.map(h=>`<option value="${esc(h)}"${h===d.institucion?" selected":""}>${esc(h)}</option>`).join("")}</select></div>
+        <div class="fg"><label class="fl">Residencia</label><select class="fs" id="bd-curso"${dis} onchange="_bibDetCurso()"><option value="">—</option>${_bib.cursos.map(c=>`<option value="${c.id}"${c.id===d.curso_id?" selected":""}>${esc(c.msp_residencia||c.nombre)} · ${esc(c.msp_hospital||"")}</option>`).join("")}</select></div>
+        <div class="fg"><label class="fl">Práctica</label><select class="fs" id="bd-clase"${dis}><option value="">— (todo el programa)</option>${_bib.clases.filter(c=>c.id===d.clase_id||false).map(c=>`<option value="${c.id}" selected>${esc(c.nombre||"Práctica")}</option>`).join("")}</select></div>
+        <div class="fg"><label class="fl">Instructor</label><input class="fi" id="bd-instr" list="bu-instrs" value="${esc(d.instructor_nombre||"")}"${dis}><datalist id="bu-instrs">${_bib.instr.map(i=>`<option value="${esc((i.nombre||"")+" "+(i.apellido||""))}">`).join("")}</datalist></div>`:""}
+      <div class="fg form-full"><label class="fl">Resumen <span style="font-weight:400;color:var(--tx3)">— es lo que lee el agente de cursos en lugar del documento completo</span></label>
+        <textarea class="fta" id="bd-res" style="min-height:150px"${dis} placeholder="Todavía no hay resumen. Podés escribirlo o pegarlo acá.">${esc(d.resumen||"")}</textarea></div>
+      ${adm?`<div class="fg"><label class="fl">Estado del resumen</label><select class="fs" id="bd-resest">${[["sin_resumen","Sin resumen"],["borrador","Borrador"],["aprobado","Aprobado"]].map(([k,t])=>`<option value="${k}"${k===d.resumen_estado?" selected":""}>${t}</option>`).join("")}</select></div>
+      <div class="fg" style="display:flex;align-items:flex-end"><label class="toggle-row" style="gap:8px"><input type="checkbox" id="bd-vig"${d.vigente?" checked":""}> <span class="toggle-label">Vigente</span></label></div>`:""}
+    </div>
+    <div class="mf" style="flex-wrap:wrap">
+      ${adm?`<button class="btn sm" style="color:var(--re);margin-right:auto" onclick="bibEliminar('${d.id}')">🗑 Eliminar</button><button class="btn sm sec" onclick="bibReindexar('${d.id}')" title="Vuelve a leer el texto del archivo">↻ Reindexar texto</button>`:""}
+      <button class="btn sec" onclick="closeModal('modal-bib')">Cerrar</button>
+      <button class="btn sec" onclick="bibAbrir('${d.id}')">Abrir archivo</button>
+      ${adm?`<button class="btn pri" onclick="bibGuardar('${d.id}')">Guardar</button>`:""}
+    </div>`;
+  openModal("modal-bib");
+  if(adm&&d.coleccion==="programa_practica"&&d.curso_id)_bibDetCurso(d.clase_id);
+}
+async function _bibDetCurso(claseSel){
+  const id=document.getElementById("bd-curso")?.value,sel=document.getElementById("bd-clase");if(!sel)return;
+  sel.innerHTML='<option value="">— (todo el programa)</option>';
+  if(!id)return;
+  try{
+    _bib.clases=await sb(`curso_clases?select=id,nombre,fecha,instructor_ids&curso_id=eq.${id}&order=fecha`);
+    sel.innerHTML+=_bib.clases.map(c=>`<option value="${c.id}"${c.id===claseSel?" selected":""}>${esc(c.nombre||"Práctica")}${c.fecha?" · "+fmt(String(c.fecha).slice(0,10)):""}</option>`).join("");
+  }catch(_){}
+  const c=_bib.cursos.find(x=>x.id===id),hi=document.getElementById("bd-inst");
+  if(c&&hi&&!hi.value&&c.msp_hospital)hi.value=c.msp_hospital;
+}
+async function bibGuardar(id){
+  const d=_bib.docs.find(x=>x.id===id);if(!d)return;
+  const v=k=>(document.getElementById(k)?.value??"").trim();
+  const res=v("bd-res"),resEst=v("bd-resest")||d.resumen_estado;
+  const cambioRes=res!==(d.resumen||"");
+  const upd={titulo:v("bd-tit")||d.titulo,autor:v("bd-aut")||null,version:v("bd-ver")||null,visibilidad:v("bd-vis")||d.visibilidad,
+    vigente:document.getElementById("bd-vig")?.checked??d.vigente,resumen:res||null,
+    resumen_estado:!res?"sin_resumen":(resEst==="sin_resumen"?"borrador":resEst),updated_at:new Date().toISOString()};
+  if(cambioRes)upd.resumen_actualizado_en=new Date().toISOString();
+  if(d.coleccion==="biblioteca")upd.categoria=v("bd-cat")||null;
+  if(d.coleccion==="programa_practica"){upd.institucion=v("bd-inst")||null;upd.curso_id=v("bd-curso")||null;upd.clase_id=v("bd-clase")||null;upd.instructor_nombre=v("bd-instr")||null;}
+  try{await sb(`biblioteca_documentos?id=eq.${id}`,{method:"PATCH",body:JSON.stringify(upd)});toast("Guardado","ok");closeModal("modal-bib");loadBiblioteca()}
+  catch(e){toast("No se pudo guardar: "+String(e.message||e).slice(0,120),"err")}
+}
+async function bibEliminar(id){
+  const d=_bib.docs.find(x=>x.id===id);if(!d)return;
+  if(!confirm(`¿Eliminar «${d.titulo}»? Se borra el archivo y su texto indexado. No se puede deshacer.`))return;
+  try{
+    await sb(`biblioteca_documentos?id=eq.${id}`,{method:"DELETE"});
+    fetch(`${SB}/storage/v1/object/${d.archivo_bucket||"biblioteca"}/${d.archivo_path.split("/").map(encodeURIComponent).join("/")}`,{method:"DELETE",headers:{apikey:KEY,Authorization:`Bearer ${authToken||KEY}`}}).catch(()=>{});
+    toast("Documento eliminado","ok");closeModal("modal-bib");loadBiblioteca();
+  }catch(e){toast("No se pudo eliminar: "+String(e.message||e).slice(0,120),"err")}
+}
+async function bibReindexar(id){
+  const d=_bib.docs.find(x=>x.id===id);if(!d)return;
+  try{
+    toast("Leyendo el archivo…","inf");
+    const r=await fetch(await urlFirmada(d.archivo_path,d.archivo_bucket||"biblioteca"));
+    if(!r.ok)throw new Error("HTTP "+r.status);
+    const f=new File([await r.blob()],d.archivo_nombre||"archivo",{type:d.mime||""});
+    const e=await _bibIndexar(id,f,t=>toast(t,"inf"));
+    toast(e==="listo"?"Texto indexado":e==="sin_texto"?"El archivo no tiene texto legible (¿escaneado?)":"No se pudo leer el texto",e==="listo"?"ok":"err");
+    closeModal("modal-bib");loadBiblioteca();
+  }catch(e){toast("No se pudo reindexar: "+String(e.message||e).slice(0,120),"err")}
+}
+
 function goPage(name,el){
   curPage=name;
   closeSidebar();
@@ -6980,6 +7404,7 @@ function goPage(name,el){
   if(name==="bienes")loadBienesUso();
   if(name==="rubros")loadRubros();
   if(name==="msp")loadMsp();
+  if(name==="biblioteca")loadBiblioteca();
   if(name==="elearning")loadElearning();
   if(name==="comprobantes"){loadComprobantes();cargarProductosFinn();}
   if(name==="impuestos")loadImpuestos();
