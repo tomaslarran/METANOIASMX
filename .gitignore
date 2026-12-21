@@ -40,3 +40,6 @@ remitos_firmados/
 # Configuración local de Claude Code (permisos por computadora, no se versiona)
 .claude/settings.local.json
 auditoria_seguridad_*.md
+
+# Programas de residencias (material interno, no va al repo público)
+programas de residencias/
