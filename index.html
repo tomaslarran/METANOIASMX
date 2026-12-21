@@ -7350,16 +7350,30 @@ function _bibParseNombre(nombre){
 }
 function _bibAdivinarCurso(nombreArchivo,carpeta){
   const hosp=(_BIB_HOSP_MAP.find(([re])=>re.test(carpeta))||[])[1]||null;
-  const base=_bibNorm(nombreArchivo.replace(/\.[^.]+$/,"")).replace(/[^a-z\s]/g," ");
-  const cand=_bib.cursos.filter(c=>!hosp||c.msp_hospital===hosp);
+  // Abreviaturas y errores de tipeo frecuentes en los nombres de archivo
+  const base=" "+_bibNorm(nombreArchivo.replace(/\.[^.]+$/,"")).replace(/[^a-z\s]/g," ")
+    .replace(/\bfliar\b/g,"familiar").replace(/\bmed\b/g,"medicina").replace(/\bpdiatria\b/g,"pediatria")
+    .replace(/\bgral\b/g,"general").replace(/\bmi\b/g,"materno infantil").replace(/\buti\b/g,"terapia intensiva").replace(/\s+/g," ")+" ";
+  const filePB=/\bpb\b/.test(base);
+  let cand=_bib.cursos.filter(c=>!hosp||c.msp_hospital===hosp);
+  // RISAMCO es una residencia interdisciplinaria: todo archivo que la nombra va a ese curso, sea cual sea el área
+  if(/\brisamco\b/.test(base)){const r=cand.filter(c=>/risamco/.test(_bibNorm(c.msp_residencia)));if(r.length)cand=r}
   const sc=cand.map(c=>{
-    const toks=_bibNorm((c.msp_residencia||c.nombre)).replace(/[^a-z\s]/g," ").split(/\s+/).filter(t=>t.length>=4&&!_BIB_STOP.has(t));
+    const res=_bibNorm(c.msp_residencia||c.nombre).replace(/[^a-z\s]/g," ");
+    let toks=res.split(/\s+/).filter(t=>t.length>=4&&!_BIB_STOP.has(t));
+    if(!toks.length)toks=res.split(/\s+/).filter(t=>t.length>=4);   // nombres genéricos (p. ej. «Clínica Médica»)
     if(!toks.length)return {c,s:0};
-    const hit=toks.filter(t=>base.includes(t.slice(0,Math.max(5,t.length-2)))).length;
-    return {c,s:hit/toks.length+hit*0.01};
+    let hit=0,largo=0,entera=0;
+    for(const t of toks){
+      const pre=t.slice(0,Math.max(5,t.length-2));
+      if(new RegExp("\\b"+pre).test(base)){hit++;largo+=t.length;if(base.includes(" "+t+" "))entera++}
+    }
+    if(!hit)return {c,s:0};
+    const esPB=/^pb\b/.test(res.trim());
+    return {c,s:hit/toks.length+largo/60+entera*0.1+(esPB===filePB?0.15:-0.25)};
   }).filter(x=>x.s>0).sort((a,b)=>b.s-a.s);
   if(!sc.length)return {hosp,curso:null};
-  if(sc.length>1&&sc[0].s-sc[1].s<0.15)return {hosp,curso:null};   // ambiguo: que elija la persona
+  if(sc.length>1&&sc[0].s-sc[1].s<0.06)return {hosp,curso:null};   // ambiguo: que elija la persona
   return {hosp:hosp||sc[0].c.msp_hospital,curso:sc[0].c.id};
 }
 async function bibCarpeta(){
