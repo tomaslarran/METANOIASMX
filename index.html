@@ -6958,7 +6958,7 @@ function renderBiblioteca(){
   if(_bibVePrograma())tabs.push(["programas","📘 Programas y contrato"]);
   tabs.push(["biblioteca","📚 Biblioteca"]);
   if(!tabs.some(t=>t[0]===_bib.tab))_bib.tab=tabs[0][0];
-  if(ac)ac.innerHTML=_bibEsAdmin()?`<button class="btn pri" onclick="bibNuevo('${_bib.tab==="programas"?"programa_practica":"biblioteca"}')">＋ Subir documento</button>`:"";
+  if(ac)ac.innerHTML=_bibEsAdmin()?`${_bib.tab==="programas"?`<button class="btn sec" onclick="bibCarpeta()" style="margin-right:6px">📂 Cargar carpeta</button>`:""}<button class="btn pri" onclick="bibNuevo('${_bib.tab==="programas"?"programa_practica":"biblioteca"}')">＋ Subir documento</button>`:"";
   el.innerHTML=`<div class="fbar" style="margin-bottom:14px">${tabs.map(([k,t])=>`<button class="fb${_bib.tab===k?" on":""}" onclick="_bib.tab='${k}';renderBiblioteca()">${t}</button>`).join("")}</div><div id="bib-tab"></div>`;
   if(_bib.tab==="programas")_bibTabProgramas();else _bibTabBiblioteca();
 }
@@ -7031,7 +7031,7 @@ function bibSinPrograma(){
   document.getElementById("bib-modal-body").innerHTML=`<div class="mt">Residencias sin programa cargado (${sin.length})</div>
     <div style="max-height:60vh;overflow:auto;font-size:12px">${Object.keys(por).sort().map(h=>`<div style="font-weight:700;margin:8px 0 3px">${esc(h)}</div><div style="color:var(--tx2)">${por[h].sort().map(esc).join(" · ")}</div>`).join("")}</div>
     <div class="mf"><button class="btn sec" onclick="closeModal('modal-bib')">Cerrar</button></div>`;
-  openModal("modal-bib");
+  _bibModal(780);
 }
 
 // ── Biblioteca general: búsqueda por título y por contenido ──
@@ -7171,7 +7171,7 @@ async function bibNuevo(coleccion){
     </div>
     <div id="bu-estado" style="font-size:12px;color:var(--tx3);min-height:18px;margin-top:8px"></div>
     <div class="mf"><button class="btn sec" id="bu-cancel" onclick="closeModal('modal-bib')">Cancelar</button><button class="btn pri" id="bu-go" onclick="bibSubir()">Subir</button></div>`;
-  openModal("modal-bib");
+  _bibModal(780);
   _bibUpCol();_bibUpInst();
 }
 function _bibUpCol(){
@@ -7232,7 +7232,7 @@ async function bibSubir(){
         autor:v("bu-aut")||null,version:v("bu-ver")||null,categoria:col==="biblioteca"?(v("bu-cat")||null):null,visibilidad:v("bu-vis")||"todos",
         institucion:col==="programa_practica"?(v("bu-inst")||cur?.msp_hospital||null):null,curso_id:col==="programa_practica"?cursoId:null,
         clase_id:col==="programa_practica"?(v("bu-clase")||null):null,instructor_nombre:col==="programa_practica"?(v("bu-instr")||null):null,
-        archivo_bucket:"biblioteca",archivo_path:path,archivo_nombre:f.name,mime:f.type||null,tamano_bytes:f.size,subido_por:loggedUser?.nombre||null})});
+        archivo_bucket:"biblioteca",archivo_path:path,archivo_nombre:f.name,mime:f.type||null,tamano_bytes:f.size,sha256:await _bibSha(f),subido_por:loggedUser?.nombre||null})});
       const e=await _bibIndexar(d.id,f,t=>{est.textContent=pref+t});
       ok++;if(e!=="listo")fallos.push(`${f.name}: ${e==="sin_texto"?"sin texto legible (¿escaneado?), se guardó el archivo":"no se pudo leer el texto, se guardó el archivo"}`);
     }catch(e){fallos.push(`${f.name}: ${String(e.message||e)}`)}
@@ -7276,7 +7276,7 @@ async function bibDetalle(id){
       <button class="btn sec" onclick="bibAbrir('${d.id}')">Abrir archivo</button>
       ${adm?`<button class="btn pri" onclick="bibGuardar('${d.id}')">Guardar</button>`:""}
     </div>`;
-  openModal("modal-bib");
+  _bibModal(780);
   if(adm&&d.coleccion==="programa_practica"&&d.curso_id)_bibDetCurso(d.clase_id);
 }
 async function _bibDetCurso(claseSel){
@@ -7324,6 +7324,118 @@ async function bibReindexar(id){
     toast(e==="listo"?"Texto indexado":e==="sin_texto"?"El archivo no tiene texto legible (¿escaneado?)":"No se pudo leer el texto",e==="listo"?"ok":"err");
     closeModal("modal-bib");loadBiblioteca();
   }catch(e){toast("No se pudo reindexar: "+String(e.message||e).slice(0,120),"err")}
+}
+
+function _bibModal(ancho){const m=document.querySelector("#modal-bib .modal");if(m)m.style.maxWidth=ancho+"px";openModal("modal-bib")}
+// ── Carga masiva desde una carpeta (una subcarpeta por institución; el nombre del archivo trae RM, año, especialidad e instructor) ──
+const _BIB_HOSP_MAP=[[/milagro/i,"Señor del Milagro"],[/h\.?\s?p\.?\s?m\.?\s?i|materno/i,"HPMI"],[/o[ñn]ativia/i,"Oñativia"],[/papa\s*francisco/i,"Papa Francisco"],
+  [/ragone/i,"Ragone"],[/san\s*bernardo/i,"San Bernardo"],[/tartagal/i,"Tartagal"],[/\bor[aá]n\b/i,"Orán"],[/g[uü]emes|riaps/i,"Güemes (RIAPS)"]];
+const _bibNorm=s=>String(s||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+const _BIB_STOP=new Set(["programa","docente","docentes","area","residencia","residencias","gral","general","clinica","medica","medicina","salud","coord","coordinacion","dra","dr","lic","od","trab","soc","para","con","del","las","los","por"]);
+let _bibCar={rows:[],corriendo:false};
+async function _bibSha(f){
+  const b=await crypto.subtle.digest("SHA-256",await f.arrayBuffer());
+  return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
+}
+function _bibParseNombre(nombre){
+  const base=nombre.replace(/\.[^.]+$/,"");
+  const rm=(base.match(/\b(?:RM|R\.M\.|Resoluci[oó]n Ministerial)\s*(?:N[º°o.]*\s*)?(\d{2,5})/i)||[])[1]||"";
+  const anio=(base.match(/\b(20[12]\d)\b/)||[])[1]||"";
+  const partes=base.split(/\s+-\s+/).map(x=>x.trim()).filter(Boolean);
+  let instr=[...partes].reverse().find(p=>/^(dr|dra|lic|od|esp|mg|bioq|ing)\b\.?/i.test(p))||"";
+  if(!instr&&partes.length>2){const u=partes[partes.length-1];if(!/\d|programa|rm\b/i.test(u))instr=u}
+  instr=instr.replace(/\s+/g," ").replace(/(pdf)$/i,"").trim();
+  const titulo=base.replace(/\s+/g," ").trim();
+  return {rm,anio,instr,titulo,version:rm?`RM ${rm}${anio?" · "+anio:""}`:(anio||"")};
+}
+function _bibAdivinarCurso(nombreArchivo,carpeta){
+  const hosp=(_BIB_HOSP_MAP.find(([re])=>re.test(carpeta))||[])[1]||null;
+  const base=_bibNorm(nombreArchivo.replace(/\.[^.]+$/,"")).replace(/[^a-z\s]/g," ");
+  const cand=_bib.cursos.filter(c=>!hosp||c.msp_hospital===hosp);
+  const sc=cand.map(c=>{
+    const toks=_bibNorm((c.msp_residencia||c.nombre)).replace(/[^a-z\s]/g," ").split(/\s+/).filter(t=>t.length>=4&&!_BIB_STOP.has(t));
+    if(!toks.length)return {c,s:0};
+    const hit=toks.filter(t=>base.includes(t.slice(0,Math.max(5,t.length-2)))).length;
+    return {c,s:hit/toks.length+hit*0.01};
+  }).filter(x=>x.s>0).sort((a,b)=>b.s-a.s);
+  if(!sc.length)return {hosp,curso:null};
+  if(sc.length>1&&sc[0].s-sc[1].s<0.15)return {hosp,curso:null};   // ambiguo: que elija la persona
+  return {hosp:hosp||sc[0].c.msp_hospital,curso:sc[0].c.id};
+}
+async function bibCarpeta(){
+  if(!_bibEsAdmin())return;
+  if(!_bib.cursos.length)_bib.cursos=await sb(`cursos?select=id,nombre,msp_hospital,msp_residencia&linea_negocio=eq.${encodeURIComponent("MSP / Convenio")}&order=nombre`).catch(()=>[]);
+  _bibCar={rows:[],corriendo:false};
+  document.getElementById("bib-modal-body").innerHTML=`<div class="mt">Cargar carpeta de programas</div>
+    <div style="font-size:12px;color:var(--tx3);margin-bottom:10px">Elegí la carpeta que contiene una subcarpeta por institución. El panel lee los nombres de archivo (resolución, año, especialidad, instructor), propone la residencia y detecta los archivos repetidos. Vas a poder corregir todo antes de subir.</div>
+    <input class="fi" id="bc-dir" type="file" webkitdirectory directory multiple onchange="_bibCarpetaLeer()">
+    <div id="bc-estado" style="font-size:12px;color:var(--tx3);margin-top:10px"></div>
+    <div id="bc-tabla"></div>
+    <div class="mf"><button class="btn sec" id="bc-cancel" onclick="closeModal('modal-bib')">Cerrar</button><button class="btn pri" id="bc-go" style="display:none" onclick="_bibCarpetaSubir()">Subir</button></div>`;
+  _bibModal(1100);
+}
+async function _bibCarpetaLeer(){
+  const est=document.getElementById("bc-estado");
+  const files=[...document.getElementById("bc-dir").files].filter(f=>/\.(pdf|docx|xlsx|xls)$/i.test(f.name));
+  if(!files.length){est.textContent="No encontré archivos PDF, Word o Excel en esa carpeta.";return}
+  const rows=[],porHash={};
+  for(let i=0;i<files.length;i++){
+    const f=files[i];est.textContent=`Revisando archivos… ${i+1} de ${files.length}`;
+    const partes=(f.webkitRelativePath||f.name).split("/"),carpeta=partes.length>1?partes[partes.length-2]:"";
+    const p=_bibParseNombre(f.name),g=_bibAdivinarCurso(f.name,carpeta),hash=await _bibSha(f);
+    const ya=_bib.docs.find(d=>d.sha256&&d.sha256===hash);
+    const rep=porHash[hash];if(!rep)porHash[hash]=f.name;
+    rows.push({f,carpeta,hash,titulo:p.titulo,version:p.version,instr:p.instr,cursoId:g.curso,inst:g.hosp,
+      dup:ya?`ya está cargado como «${ya.titulo}»`:(rep?`idéntico a «${rep}»`:""),incluir:!(ya||rep),estado:""});
+  }
+  _bibCar.rows=rows;_bibCarpetaRender();
+  est.textContent=`${rows.length} archivos · ${rows.filter(r=>r.cursoId).length} con residencia propuesta · ${rows.filter(r=>r.dup).length} repetidos (destildados)`;
+  document.getElementById("bc-go").style.display="";
+}
+function _bibCarpetaRender(){
+  const ops=c=>`<option value="">— elegir —</option>`+_bib.cursos.map(x=>`<option value="${x.id}"${x.id===c?" selected":""}>${esc(x.msp_residencia||x.nombre)} · ${esc(x.msp_hospital||"")}</option>`).join("");
+  document.getElementById("bc-tabla").innerHTML=`<div style="max-height:52vh;overflow:auto;margin-top:8px"><table style="width:100%;border-collapse:collapse;font-size:11.5px">
+    <thead style="position:sticky;top:0;background:var(--bg)"><tr style="color:var(--tx3);text-align:left;border-bottom:1px solid var(--b)"><th></th><th style="padding:4px">Título</th><th style="padding:4px">Resolución</th><th style="padding:4px">Residencia</th><th style="padding:4px">Instructor</th><th style="padding:4px">Estado</th></tr></thead><tbody>
+    ${_bibCar.rows.map((r,i)=>`<tr style="border-bottom:1px solid var(--b2)${r.incluir?"":";opacity:.55"}">
+      <td style="padding:4px"><input type="checkbox"${r.incluir?" checked":""} onchange="_bibCar.rows[${i}].incluir=this.checked;_bibCarpetaRender()"></td>
+      <td style="padding:4px;min-width:230px"><input class="fi" style="font-size:11.5px" value="${esc(r.titulo)}" oninput="_bibCar.rows[${i}].titulo=this.value"><div style="font-size:10px;color:var(--tx4)">${esc(r.carpeta)} · ${_bibKB(r.f.size)}</div></td>
+      <td style="padding:4px;width:110px"><input class="fi" style="font-size:11.5px" value="${esc(r.version)}" oninput="_bibCar.rows[${i}].version=this.value"></td>
+      <td style="padding:4px;min-width:200px"><select class="fs" style="font-size:11.5px${r.cursoId?"":";border-color:#D97706"}" onchange="_bibCarSetCurso(${i},this.value)">${ops(r.cursoId)}</select></td>
+      <td style="padding:4px;min-width:150px"><input class="fi" style="font-size:11.5px" value="${esc(r.instr)}" oninput="_bibCar.rows[${i}].instr=this.value"></td>
+      <td style="padding:4px;font-size:11px;color:${r.estado.startsWith("✓")?"#059669":r.estado.startsWith("✗")?"var(--re)":"var(--tx3)"}">${esc(r.estado||r.dup)}</td></tr>`).join("")}
+    </tbody></table></div>`;
+}
+function _bibCarSetCurso(i,id){const r=_bibCar.rows[i];r.cursoId=id||null;const c=_bib.cursos.find(x=>x.id===id);r.inst=c?c.msp_hospital:r.inst;_bibCarpetaRender()}
+async function _bibCarpetaSubir(){
+  if(_bibCar.corriendo)return;
+  const lista=_bibCar.rows.filter(r=>r.incluir);
+  if(!lista.length){toast("No hay archivos tildados","err");return}
+  const sinCurso=lista.filter(r=>!r.cursoId).length;
+  if(sinCurso&&!confirm(`${sinCurso} archivo${sinCurso===1?"":"s"} no tiene${sinCurso===1?"":"n"} residencia asignada. Se suben igual y la asociás después. ¿Seguir?`))return;
+  _bibCar.corriendo=true;document.getElementById("bc-go").disabled=true;document.getElementById("bc-cancel").disabled=true;
+  const est=document.getElementById("bc-estado");let ok=0,sinTexto=0,mal=0;
+  for(let i=0;i<lista.length;i++){
+    const r=lista[i],pref=`(${i+1}/${lista.length}) `;
+    try{
+      r.estado="subiendo…";_bibCarpetaRender();est.textContent=pref+`Subiendo «${r.f.name}»…`;
+      const seguro=r.f.name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Za-z0-9._-]+/g,"_");
+      const path=`programa_practica/${crypto.randomUUID()}/${seguro}`;
+      const up=await _subirStorage("biblioteca",path,r.f);
+      if(!up.ok)throw new Error("subida: "+up.error);
+      const [d]=await sb("biblioteca_documentos",{method:"POST",body:JSON.stringify({coleccion:"programa_practica",titulo:r.titulo||r.f.name,version:r.version||null,
+        visibilidad:"admin_instructor",institucion:r.inst||null,curso_id:r.cursoId||null,instructor_nombre:r.instr||null,
+        archivo_bucket:"biblioteca",archivo_path:path,archivo_nombre:r.f.name,mime:r.f.type||null,tamano_bytes:r.f.size,sha256:r.hash,subido_por:loggedUser?.nombre||null})});
+      const e=await _bibIndexar(d.id,r.f,t=>{est.textContent=pref+t});
+      ok++;if(e==="sin_texto")sinTexto++;
+      r.estado=e==="listo"?"✓ subido e indexado":e==="sin_texto"?"✓ subido · escaneado, sin texto":"✓ subido · no se pudo leer el texto";
+    }catch(e){mal++;r.estado="✗ "+String(e.message||e).slice(0,90)}
+    r.incluir=false;
+  }
+  _bibCar.corriendo=false;document.getElementById("bc-cancel").disabled=false;
+  _bibCarpetaRender();
+  est.innerHTML=`<b>Listo:</b> ${ok} subidos${sinTexto?` (${sinTexto} escaneados, sin texto para buscar)`:""}${mal?` · <span style="color:var(--re)">${mal} con error</span>`:""}.`;
+  document.getElementById("bc-go").style.display="none";
+  loadBiblioteca();
 }
 
 function goPage(name,el){

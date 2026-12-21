@@ -123,6 +123,14 @@ DROP POLICY IF EXISTS "biblioteca borrado admin" ON storage.objects;
 CREATE POLICY "biblioteca borrado admin" ON storage.objects FOR DELETE TO authenticated
   USING (bucket_id = 'biblioteca' AND public.bib_rol() = 'admin');
 
+
+-- ── Huella del archivo (detecta repetidos al cargar carpetas) ──
+ALTER TABLE public.biblioteca_documentos ADD COLUMN IF NOT EXISTS sha256 text;
+CREATE INDEX IF NOT EXISTS biblioteca_doc_sha_idx ON public.biblioteca_documentos (sha256);
+
+-- Permisos del asistente / conector de consulta (para que pueda leer las tablas nuevas)
+SELECT asistente_refrescar_permisos();
+
 -- Controles:
 --   select coleccion, count(*) from biblioteca_documentos group by 1;
 --   select * from biblioteca_buscar('simulación', null, 5);
