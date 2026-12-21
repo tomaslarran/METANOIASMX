@@ -7426,6 +7426,9 @@ async function _bibCarpetaSubir(){
   if(!lista.length){toast("No hay archivos tildados","err");return}
   const sinCurso=lista.filter(r=>!r.cursoId).length;
   if(sinCurso&&!confirm(`${sinCurso} archivo${sinCurso===1?"":"s"} no tiene${sinCurso===1?"":"n"} residencia asignada. Se suben igual y la asociás después. ¿Seguir?`))return;
+  try{await sb("biblioteca_documentos?select=sha256&limit=1")}catch(e){
+    if(/sha256|PGRST204|42703/i.test(String(e.message||e))){alert("Falta actualizar la base: corré de nuevo sql_biblioteca.sql en Supabase (agrega la columna sha256) y recargá el panel. No se subió nada.");return}
+  }
   _bibCar.corriendo=true;document.getElementById("bc-go").disabled=true;document.getElementById("bc-cancel").disabled=true;
   const est=document.getElementById("bc-estado");let ok=0,sinTexto=0,mal=0;
   for(let i=0;i<lista.length;i++){
@@ -7436,13 +7439,15 @@ async function _bibCarpetaSubir(){
       const path=`programa_practica/${crypto.randomUUID()}/${seguro}`;
       const up=await _subirStorage("biblioteca",path,r.f);
       if(!up.ok)throw new Error("subida: "+up.error);
+      r._path=path;
       const [d]=await sb("biblioteca_documentos",{method:"POST",body:JSON.stringify({coleccion:"programa_practica",titulo:r.titulo||r.f.name,version:r.version||null,
         visibilidad:"admin_instructor",institucion:r.inst||null,curso_id:r.cursoId||null,instructor_nombre:r.instr||null,
         archivo_bucket:"biblioteca",archivo_path:path,archivo_nombre:r.f.name,mime:r.f.type||null,tamano_bytes:r.f.size,sha256:r.hash,subido_por:loggedUser?.nombre||null})});
       const e=await _bibIndexar(d.id,r.f,t=>{est.textContent=pref+t});
       ok++;if(e==="sin_texto")sinTexto++;
       r.estado=e==="listo"?"✓ subido e indexado":e==="sin_texto"?"✓ subido · escaneado, sin texto":"✓ subido · no se pudo leer el texto";
-    }catch(e){mal++;r.estado="✗ "+String(e.message||e).slice(0,90)}
+    }catch(e){mal++;r.estado="✗ "+String(e.message||e).slice(0,90);
+      if(r._path)fetch(`${SB}/storage/v1/object/biblioteca/${r._path.split("/").map(encodeURIComponent).join("/")}`,{method:"DELETE",headers:{apikey:KEY,Authorization:`Bearer ${authToken||KEY}`}}).catch(()=>{});}
     r.incluir=false;
   }
   _bibCar.corriendo=false;document.getElementById("bc-cancel").disabled=false;
