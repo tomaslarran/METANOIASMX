@@ -7009,7 +7009,7 @@ function _bibTabProgramas(){
   el.innerHTML=
     _bibSeccion("📑 Contrato con el Ministerio","contrato_ministerio","Todavía no se cargó el contrato.","Subir contrato")+
     _bibSeccion("📊 Programa de residencias (Excel)","programa_residencias","Todavía no se cargó el Excel del programa.","Subir Excel")+
-    `<div><div style="font-weight:700;font-size:14px;margin-bottom:8px">🩺 Programas por residencia y práctica</div>${cobertura}
+    `<div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px"><div style="font-weight:700;font-size:14px;margin-right:6px">🩺 Programas por residencia y práctica</div>${_bibEsAdmin()&&_bibPendientesIA("leer").length?`<button class="btn sm sec" onclick="bibIALote('leer')">📖 Leer escaneados (${_bibPendientesIA("leer").length})</button>`:""}${_bibEsAdmin()&&_bibPendientesIA("resumir").length?`<button class="btn sm sec" onclick="bibIALote('resumir')">✨ Generar resúmenes (${_bibPendientesIA("resumir").length})</button>`:""}</div>${cobertura}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
         <input class="fi" style="max-width:220px" placeholder="Buscar…" value="${esc(_bib.fq)}" oninput="_bib.fq=this.value;clearTimeout(window._bibQT);window._bibQT=setTimeout(()=>{_bibTabProgramas();const i=document.querySelector('#bib-tab input.fi');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}},250)">
         ${sel("fi",_bib.fInst,inst,"Todas las instituciones","_bib.fInst=this.value;_bibTabProgramas()")}
@@ -7067,6 +7067,106 @@ async function bibBuscar(){
     _bib.res={q,filas:filas||[]};
   }catch(e){_bib.res={q,filas:[],error:/biblioteca_buscar|PGRST202/i.test(String(e.message||e))?"Falta correr sql_biblioteca.sql en Supabase.":"No se pudo buscar: "+String(e.message||e)}}
   _bibTabBiblioteca();
+}
+
+// ── Lectura de PDFs escaneados y resúmenes con IA (edge function biblioteca-ia, solo admin) ──
+const _BIB_IA_MARCA="leída con IA";
+let _bibIA={corriendo:false,parar:false};
+window.addEventListener("beforeunload",e=>{if(_bibIA.corriendo){e.preventDefault();e.returnValue=""}});
+async function _bibIALlamar(cuerpo){
+  let ultimo;
+  for(let intento=0;intento<2;intento++){
+    const res=await fetch(`${SB}/functions/v1/biblioteca-ia`,{method:"POST",headers:{"Content-Type":"application/json",apikey:KEY,Authorization:`Bearer ${authToken||KEY}`},body:JSON.stringify(cuerpo)}).catch(()=>null);
+    if(!res){ultimo=new Error("No responde la función biblioteca-ia (¿está deployada?)");continue}
+    const j=await res.json().catch(()=>({}));
+    if(res.ok&&!j.error)return j;
+    ultimo=new Error(res.status===404?"Falta deployar la función biblioteca-ia en Supabase":j.error||"HTTP "+res.status);
+    if([401,402,403,404].includes(res.status)){ultimo.fatal=true;break}
+  }
+  throw ultimo;
+}
+async function _bibLeerDoc(d,progreso){
+  await _extCargarPdfJs();
+  progreso("Descargando el archivo…");
+  const r=await fetch(await urlFirmada(d.archivo_path,d.archivo_bucket||"biblioteca"));
+  if(!r.ok)throw new Error("No se pudo descargar (HTTP "+r.status+")");
+  const pdf=await pdfjsLib.getDocument({data:new Uint8Array(await r.arrayBuffer())}).promise;
+  const hechas=new Set();
+  for(let desde=0;;desde+=1000){
+    const f=await sb(`biblioteca_paginas?select=pagina,etiqueta&doc_id=eq.${d.id}&order=pagina&offset=${desde}&limit=1000`);
+    f.filter(x=>(x.etiqueta||"").includes(_BIB_IA_MARCA)).forEach(x=>hechas.add(x.pagina));
+    if(f.length<1000)break;
+  }
+  const faltan=[];for(let p=1;p<=pdf.numPages;p++)if(!hechas.has(p))faltan.push(p);
+  const lienzo=document.createElement("canvas");
+  for(let i=0;i<faltan.length;i+=4){
+    if(_bibIA.parar)return false;
+    const lote=faltan.slice(i,i+4),imagenes=[];
+    progreso(`Leyendo páginas ${lote[0]} a ${lote[lote.length-1]} de ${pdf.numPages}…`);
+    for(const n of lote){
+      const pag=await pdf.getPage(n),base=pag.getViewport({scale:1});
+      const vp=pag.getViewport({scale:1568/Math.max(base.width,base.height)});
+      lienzo.width=Math.round(vp.width);lienzo.height=Math.round(vp.height);
+      const ctx=lienzo.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,lienzo.width,lienzo.height);
+      await pag.render({canvasContext:ctx,viewport:vp}).promise;
+      imagenes.push({pagina:n,imagen:lienzo.toDataURL("image/jpeg",0.75).split(",")[1]});
+      pag.cleanup();
+    }
+    const j=await _bibIALlamar({accion:"leer",paginas:imagenes});
+    await sb(`biblioteca_paginas?doc_id=eq.${d.id}&pagina=in.(${lote.join(",")})`,{method:"DELETE"});
+    await sb("biblioteca_paginas",{method:"POST",body:JSON.stringify(j.paginas.map(x=>({doc_id:d.id,pagina:x.pagina,etiqueta:`p. ${x.pagina} · ${_BIB_IA_MARCA}`,texto:String(x.texto).replace(/\u0000/g,"")})))});
+  }
+  await sb(`biblioteca_documentos?id=eq.${d.id}`,{method:"PATCH",body:JSON.stringify({texto_estado:"listo",paginas:pdf.numPages,updated_at:new Date().toISOString()})});
+  return true;
+}
+async function _bibResumirDoc(d,progreso){
+  progreso("Escribiendo el resumen…");
+  const j=await _bibIALlamar({accion:"resumir",doc_id:d.id});
+  if(!j.resumen)throw new Error("La IA devolvió un resumen vacío");
+  const ahora=new Date().toISOString();
+  await sb(`biblioteca_documentos?id=eq.${d.id}`,{method:"PATCH",body:JSON.stringify({resumen:j.resumen,resumen_estado:"borrador",resumen_actualizado_en:ahora,updated_at:ahora})});
+  return true;
+}
+function _bibPendientesIA(tipo){
+  return _bib.docs.filter(d=>d.coleccion==="programa_practica"&&d.vigente&&(tipo==="leer"
+    ?["sin_texto","error"].includes(d.texto_estado)&&_bibEsPdf(d)
+    :d.texto_estado==="listo"&&d.resumen_estado==="sin_resumen"&&!d.resumen));
+}
+function bibIALote(tipo){
+  const docs=_bibPendientesIA(tipo);
+  if(!docs.length){toast("No hay programas pendientes","inf");return}
+  const pags=docs.reduce((s,d)=>s+(d.paginas||0),0);
+  const usd=tipo==="leer"?pags*0.013:pags*0.0013+docs.length*0.03;
+  if(!confirm(`${tipo==="leer"?"Leer con IA":"Resumir con IA"} ${docs.length} programa${docs.length===1?"":"s"} (${pags} páginas).\nCosto estimado: US$ ${usd.toFixed(usd<1?2:0)}, una sola vez.\n\nDejá esta pestaña abierta hasta que termine. ¿Seguimos?`))return;
+  _bibCorrerIA(docs,tipo);
+}
+function bibIAUno(id,tipo){
+  const d=_bib.docs.find(x=>x.id===id);if(!d)return;
+  if(tipo==="resumir"&&d.resumen&&!confirm("Ya hay un resumen. ¿Reemplazarlo por uno nuevo?"))return;
+  if(tipo==="leer"&&!confirm(`Leer con IA «${d.titulo}» (${d.paginas||"?"} páginas, aprox. US$ ${((d.paginas||0)*0.013).toFixed(2)}). ¿Seguimos?`))return;
+  _bibCorrerIA([d],tipo);
+}
+async function _bibCorrerIA(docs,tipo){
+  if(_bibIA.corriendo){toast("Ya hay una lectura en curso","inf");return}
+  _bibIA={corriendo:true,parar:false};
+  document.getElementById("bib-modal-body").innerHTML=`<div class="mt">${tipo==="leer"?"📖 Leyendo con IA":"✨ Resumiendo con IA"}</div>
+    <div id="bia-estado" style="font-size:13px;margin-bottom:8px"></div><div id="bia-log" style="font-size:12px;color:var(--tx3);max-height:45vh;overflow:auto"></div>
+    <div class="mf"><button class="btn sec" onclick="_bibIA.parar=true;this.disabled=true;this.textContent='Deteniendo…'">Detener</button><button class="btn sec" onclick="closeModal('modal-bib')">Ocultar</button></div>`;
+  _bibModal(640);
+  const poner=(id,fn)=>{const e=document.getElementById(id);if(e)fn(e)};
+  const anotar=t=>poner("bia-log",e=>e.insertAdjacentHTML("beforeend",`<div>${esc(t)}</div>`));
+  let ok=0,fallos=0;
+  for(let i=0;i<docs.length&&!_bibIA.parar;i++){
+    const d=docs[i],pref=docs.length>1?`(${i+1}/${docs.length}) `:"";
+    const progreso=t=>poner("bia-estado",e=>e.textContent=`${pref}${d.titulo} — ${t}`);
+    try{
+      if(await(tipo==="leer"?_bibLeerDoc(d,progreso):_bibResumirDoc(d,progreso))){ok++;anotar("✓ "+d.titulo)}
+    }catch(e){fallos++;anotar(`✕ ${d.titulo}: ${e.message||e}`);if(e.fatal)break}
+  }
+  const detenido=_bibIA.parar;_bibIA.corriendo=false;
+  const fin=`${detenido?"Detenido":"Terminado"}: ${ok} listo${ok===1?"":"s"}${fallos?`, ${fallos} con error`:""}${tipo==="resumir"&&ok?". Los resúmenes quedan en borrador para revisar y aprobar.":""}`;
+  poner("bia-estado",e=>e.textContent=fin);toast(fin,fallos&&!ok?"err":"ok");
+  loadBiblioteca();
 }
 
 // ── Abrir un documento (en una página concreta si es PDF). También lo usa el chat con [texto](#bib:<id>:<página>) ──
@@ -7272,6 +7372,8 @@ async function bibDetalle(id){
     </div>
     <div class="mf" style="flex-wrap:wrap">
       ${adm?`<button class="btn sm" style="color:var(--re);margin-right:auto" onclick="bibEliminar('${d.id}')">🗑 Eliminar</button><button class="btn sm sec" onclick="bibReindexar('${d.id}')" title="Vuelve a leer el texto del archivo">↻ Reindexar texto</button>`:""}
+      ${adm&&_bibEsPdf(d)&&["sin_texto","error"].includes(d.texto_estado)?`<button class="btn sm sec" onclick="bibIAUno('${d.id}','leer')">📖 Leer con IA</button>`:""}
+      ${adm&&d.texto_estado==="listo"?`<button class="btn sm sec" onclick="bibIAUno('${d.id}','resumir')">✨ Resumir con IA</button>`:""}
       <button class="btn sec" onclick="closeModal('modal-bib')">Cerrar</button>
       <button class="btn sec" onclick="bibAbrir('${d.id}')">Abrir archivo</button>
       ${adm?`<button class="btn pri" onclick="bibGuardar('${d.id}')">Guardar</button>`:""}
@@ -7315,6 +7417,8 @@ async function bibEliminar(id){
 }
 async function bibReindexar(id){
   const d=_bib.docs.find(x=>x.id===id);if(!d)return;
+  const ia=await sb(`biblioteca_paginas?select=pagina&doc_id=eq.${id}&etiqueta=like.*${encodeURIComponent(_BIB_IA_MARCA)}*&limit=1`).catch(()=>[]);
+  if(ia.length&&!confirm("Este documento tiene texto leído con IA. Reindexar lo reemplaza por el texto del archivo y habría que pagar la lectura de nuevo. ¿Seguir?"))return;
   try{
     toast("Leyendo el archivo…","inf");
     const r=await fetch(await urlFirmada(d.archivo_path,d.archivo_bucket||"biblioteca"));
