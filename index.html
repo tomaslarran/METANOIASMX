@@ -7074,10 +7074,10 @@ const _BIB_IA_MARCA="leída con IA";
 let _bibIA={corriendo:false,parar:false};
 window.addEventListener("beforeunload",e=>{if(_bibIA.corriendo){e.preventDefault();e.returnValue=""}});
 async function _bibIALlamar(cuerpo){
-  let ultimo;
+  let ultimo,fallo="";
   for(let intento=0;intento<2;intento++){
-    const res=await fetch(`${SB}/functions/v1/biblioteca-ia`,{method:"POST",headers:{"Content-Type":"application/json",apikey:KEY,Authorization:`Bearer ${authToken||KEY}`},body:JSON.stringify(cuerpo)}).catch(()=>null);
-    if(!res){ultimo=new Error("No responde la función biblioteca-ia (¿está deployada?)");continue}
+    const res=await fetch(`${SB}/functions/v1/biblioteca-ia`,{method:"POST",headers:{"Content-Type":"application/json",apikey:KEY,Authorization:`Bearer ${authToken||KEY}`},body:JSON.stringify(cuerpo)}).catch(e=>{console.warn("biblioteca-ia:",e);fallo=String(e.message||e);return null});
+    if(!res){ultimo=new Error(`No hubo respuesta de la función biblioteca-ia (${fallo})`);continue}
     const j=await res.json().catch(()=>({}));
     if(res.ok&&!j.error)return j;
     ultimo=new Error(res.status===404?"Falta deployar la función biblioteca-ia en Supabase":j.error||"HTTP "+res.status);
