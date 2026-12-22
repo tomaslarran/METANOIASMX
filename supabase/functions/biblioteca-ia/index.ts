@@ -74,9 +74,10 @@ Deno.serve(async (req) => {
     const { data: { user } } = await sbUsuario.auth.getUser();
     if (!user) return responder({ error: "Unauthorized" }, 401);
     const sb = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-    const { data: usuario } = await sb.from("usuarios").select("id,rol,activo,organizacion_id,limite_tokens_mensual")
+    const { data: usuario, error: errorUsuario } = await sb.from("usuarios").select("id,rol,estado,organizacion_id,limite_tokens_mensual")
       .ilike("email", user.email ?? "").maybeSingle();
-    if (usuario?.rol !== "admin" || usuario.activo === false) return responder({ error: "Solo administradores" }, 403);
+    if (errorUsuario) return responder({ error: "No se pudo verificar el usuario: " + errorUsuario.message }, 500);
+    if (usuario?.rol !== "admin" || usuario.estado === "suspendido") return responder({ error: "Solo administradores" }, 403);
 
     const bloqueo = await chequearLimiteIA(sb, usuario);
     if (bloqueo) return responder({ error: bloqueo }, 402);
