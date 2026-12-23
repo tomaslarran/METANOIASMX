@@ -15561,7 +15561,7 @@ async function loadCF(){
       sb("ordenes_pago?select=*&order=fecha_pago.desc").catch(()=>[])
     ]);
     mediosPago=await sb("medios_pago?select=*&order=orden.asc,nombre.asc").catch(()=>[]);
-    cargarImpFE();
+    await cargarImpFE();
     // Badge: cobranzas vencidas + préstamos próximos
     const hoy=today();
     const venc=cfCobranzas.filter(c=>c.estado==="Pendiente"&&c.fecha_vencimiento<=hoy).length;
@@ -30732,6 +30732,7 @@ async function loadImpuestos(){
 // compras) y retenciones del período. Se arma desde las facturas emitidas, los comprobantes cargados, el extracto bancario y las
 // órdenes de pago, sin pasar por Finnegans. Las notas de crédito restan. El IVA de ventas reales reemplaza a la carga manual.
 let impFacturasEmitidas=[];
+let impIvaBanco=[]; // IVA y percepciones que cobra el banco (extracto y descuento de cheques): no tienen comprobante de compra
 const _paqState={soc:"SUDES",mes:"",quinc:"mes",datos:null};
 const PAQ_NC=t=>[3,8,13].includes(Number(t));
 const _paqR2=n=>Math.round((Number(n)+Number.EPSILON)*100)/100;
@@ -30739,6 +30740,11 @@ const _paqN=v=>parseFloat(v)||0;
 async function cargarImpFE(){
   try{impFacturasEmitidas=await sb("facturas_emitidas?select=*&ambiente=eq.produccion&estado=eq.autorizada&order=fecha.asc,cbte_numero.asc&limit=5000");}
   catch(e){impFacturasEmitidas=[];}
+  try{
+    const as=await sb("asientos_contables?select=fecha,sociedad,asientos_movimientos(debe,haber,plan_cuentas(codigo))&or=(tipo.eq.gastos_bancarios,origen.eq.cheque_descuento)&anulado=eq.false&limit=2000");
+    const cods=["1.1.03.001","1.1.03.003","1.1.03.011","1.1.03.012","1.1.03.013"];
+    impIvaBanco=as.map(a=>({fecha:a.fecha,sociedad:a.sociedad,total:_paqR2((a.asientos_movimientos||[]).filter(m=>m.plan_cuentas&&cods.includes(m.plan_cuentas.codigo)).reduce((x,m)=>x+_paqN(m.debe)-_paqN(m.haber),0))})).filter(b=>b.total);
+  }catch(e){impIvaBanco=[];}
 }
 // Ventas reales del mes (facturas emitidas en producción, las notas de crédito restan). null si ese mes no tiene ninguna.
 function impVentasReales(periodo,soc){
@@ -31636,7 +31642,7 @@ function getIngreso(periodo,sociedad){
 }
 function getCreditoFiscal(periodo,sociedad){
   // Suma IVA de comprobantes del período/sociedad
-  // Usa c.iva si está cargado, sino lo calcula de los netos (21%, 10.5%, 27%)
+  // Usa c.iva si está cargado, sino lo calcula de los netos (21%, 10.5%, 27%). Suma también el IVA bancario.
   return comprobantes.filter(c=>{
     const fi=c.fecha_imputacion||c.fecha;
     return fi&&fi.startsWith(periodo)&&c.sociedad===sociedad;
@@ -31648,7 +31654,7 @@ function getCreditoFiscal(periodo,sociedad){
       (parseFloat(c.neto_27)||0)*0.27;
     const percIva=(parseFloat(c.percepcion_iva)||0)+(parseFloat(c.percepcion_iva_15)||0);
     return s+(ivaDirecto||ivaCalculado)+percIva;
-  },0);
+  },impIvaBanco.filter(b=>b.sociedad===sociedad&&String(b.fecha||"").startsWith(periodo)).reduce((s,b)=>s+b.total,0));
 }
 function fmtImp(n,showSign=false){
   if(!n&&n!==0)return"—";
@@ -31758,10 +31764,10 @@ function renderImpIVA(){
     const cred=meses.map(m=>{
       const v=getCreditoFiscal(m.key,soc);
       const bg=m.actual?"background:rgba(124,58,237,.06)":"";
-      return`<td style="text-align:right;padding:6px 10px;font-size:12px;font-weight:600;color:var(--gr);border-right:1px solid var(--b);${bg}" title="De comprobantes cargados">${v?fmtImp(v):"—"}</td>`;
+      return`<td style="text-align:right;padding:6px 10px;font-size:12px;font-weight:600;color:var(--gr);border-right:1px solid var(--b);${bg}" title="De comprobantes cargados, más el IVA y las percepciones del banco">${v?fmtImp(v):"—"}</td>`;
     }).join("");
     rows+=`<tr style="border-bottom:1px solid var(--b)">
-      <td style="padding:6px 12px;font-size:12px;color:var(--tx3)"><span style="color:${color};font-size:10px;font-weight:700">${soc}</span> Crédito fiscal (de comprobantes) 🔗</td>${cred}</tr>`;
+      <td style="padding:6px 12px;font-size:12px;color:var(--tx3)"><span style="color:${color};font-size:10px;font-weight:700">${soc}</span> Crédito fiscal (comprobantes y banco) 🔗</td>${cred}</tr>`;
     // Saldo IVA + estado presentación
     const saldos=meses.map(m=>{
       const ing=getIngreso(m.key,soc);
