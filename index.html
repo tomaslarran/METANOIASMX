@@ -30806,7 +30806,7 @@ function buildPaqueteAuren({soc,mes,quinc,facturas,compras,ops,bancos}){
   let creditoBanco=0,percBanco=0;
   const bancoRows=(bancos||[]).map(b=>{
     creditoBanco+=_paqN(b.iva);percBanco+=_paqN(b.percepcion);
-    const row=["",_paqFechaAR(b.fecha),"Extracto","","","Banco — gastos y comisiones",0,0,0,0,_paqR2(b.iva),_paqR2(b.percepcion),0,0,_paqR2(_paqN(b.iva)+_paqN(b.percepcion)),"asiento","OK"];
+    const row=["",_paqFechaAR(b.fecha),b.tipo||"Extracto","","",b.concepto||"Banco — gastos y comisiones",0,0,0,0,_paqR2(b.iva),_paqR2(b.percepcion),0,0,_paqR2(_paqN(b.iva)+_paqN(b.percepcion)),"asiento","OK"];
     for(let i=10;i<=14;i++)ct[i]=_paqR2(ct[i]+row[i]);
     return row;
   });
@@ -30854,11 +30854,12 @@ async function _paqCargar(){
   const r=paqRango(st.mes,"mes");
   let bancos=[];
   try{
-    const as=await sb(`asientos_contables?select=fecha,asientos_movimientos(debe,haber,plan_cuentas(codigo))&tipo=eq.gastos_bancarios&anulado=eq.false&sociedad=eq.${st.soc}&fecha=gte.${r.desde}&fecha=lte.${r.hasta}`);
+    const as=await sb(`asientos_contables?select=fecha,origen,asientos_movimientos(debe,haber,plan_cuentas(codigo))&or=(tipo.eq.gastos_bancarios,origen.eq.cheque_descuento)&anulado=eq.false&sociedad=eq.${st.soc}&fecha=gte.${r.desde}&fecha=lte.${r.hasta}`);
     bancos=as.map(a=>{
       const mv=a.asientos_movimientos||[];
       const sum=cod=>mv.filter(m=>m.plan_cuentas&&m.plan_cuentas.codigo===cod).reduce((x,m)=>x+_paqN(m.debe)-_paqN(m.haber),0);
-      return{fecha:a.fecha,iva:_paqR2(sum("1.1.03.001")),percepcion:_paqR2(sum("1.1.03.003"))};
+      const desc=a.origen==="cheque_descuento"; // IVA computable del descuento de cheques (va discriminado al 10,5%)
+      return{fecha:a.fecha,tipo:desc?"Liquidación":"Extracto",concepto:desc?"Banco — descuento de cheques":"Banco — gastos y comisiones",iva:_paqR2(sum("1.1.03.001")+sum("1.1.03.011")+sum("1.1.03.012")+sum("1.1.03.013")),percepcion:_paqR2(sum("1.1.03.003"))};
     }).filter(b=>b.iva||b.percepcion);
   }catch(e){bancos=[];}
   st.datos=buildPaqueteAuren({soc:st.soc,mes:st.mes,quinc:st.quinc,facturas:impFacturasEmitidas,compras:comprobantes,ops:ordenesGanancias,bancos});

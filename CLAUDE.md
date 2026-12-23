@@ -2728,3 +2728,5 @@ Los commits `6314e63` (botón ✉️ Reenviar comprobante de pago + aviso claro 
 - ✅ `biblioteca-ia` deployada y probada con un escaneo real (22/12). `RM 1614` y `RM 0325` no son programas: pedir los de Medicina Familiar RIAPS y Cardiología San Bernardo.
 - **Pendiente:** leer los escaneados restantes, generar y aprobar resúmenes; conectar `agente-cursos` a los resúmenes aprobados según el rol (el contrato solo para admin), búsqueda en el texto y citas con enlace a la página.
 
+### ✅ Descuento de cheques: criterio confirmado (23 Dic 2026, v221)
+- La contadora confirmó usar la cuenta regularizadora 1.1.01.010, un solo asiento para los intereses y discriminar el crédito fiscal de la operación (computable). El Resumen para Auren ahora incluye ese IVA y percepción (antes solo tomaba el del extracto).
