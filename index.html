@@ -22280,6 +22280,7 @@ function delCFInvMov(movId, invId){
     try{
       const mov=cfInvMovs.find(m=>m.id===movId);
       await sb(`cf_inversiones_movimientos?id=eq.${movId}`,{method:"DELETE"});
+      await invAnularAsientos([movId]);
       cfInvMovs=cfInvMovs.filter(m=>m.id!==movId);
 
       // Revertir el efecto del movimiento sobre capital/valor_actual de la inversión --
@@ -22316,7 +22317,7 @@ function delCFInv(id){
     try{
       // Eliminar registros relacionados primero para evitar error de FK
       await Promise.all([
-        sb(`cf_inversiones_movimientos?inversion_id=eq.${id}`,{method:"DELETE"}),
+        sb(`cf_inversiones_movimientos?inversion_id=eq.${id}&select=id`).then(async l=>{await sb(`cf_inversiones_movimientos?inversion_id=eq.${id}`,{method:"DELETE"});await invAnularAsientos(l.map(m=>m.id));}),
         sb(`rendimientos_diarios?inversion_id=eq.${id}`,{method:"DELETE"}),
       ]);
       await sb(`cf_inversiones?id=eq.${id}`,{method:"DELETE"});
@@ -30151,6 +30152,12 @@ async function togglePlanCuenta(id,activa){
 // No genera asiento para: cobros depositados en un fondo (los asienta el cobro), el rescate en Echeq que se entregó a Delec (asentado como préstamo) ni los rescates en eCheck (se revisan a mano). Es idempotente.
 // Los movimientos de julio a septiembre NO se asientan solos: tienen cheques depositados y aportes contados dos veces y se concilian contra el extracto del fondo (Rosario Valores). Desde esta fecha en adelante sí.
 const INV_ASIENTOS_DESDE="2026-10-01";
+// Al borrar un movimiento de inversión hay que anular su asiento; si no, queda en los libros un aporte o rescate que ya no existe
+async function invAnularAsientos(ids){
+  if(!ids.length)return;
+  try{await sb(`asientos_contables?origen=eq.inversion_mov&origen_id=in.(${ids.join(",")})&anulado=eq.false`,{method:"PATCH",body:JSON.stringify({anulado:true})});}
+  catch(e){toast("Se borró el movimiento, pero no se pudo anular su asiento: revisalo en el Libro Diario","err");}
+}
 let _invSyncT=0;
 async function invSyncAsientos(silencioso){
   if(Date.now()-_invSyncT<3000)return{generados:0};_invSyncT=Date.now();
