@@ -30737,13 +30737,15 @@ const _paqState={soc:"SUDES",mes:"",quinc:"mes",datos:null};
 const PAQ_NC=t=>[3,8,13].includes(Number(t));
 const _paqR2=n=>Math.round((Number(n)+Number.EPSILON)*100)/100;
 const _paqN=v=>parseFloat(v)||0;
+// Si el IVA de un asiento del banco se toma en otro mes (llegó después de mandar el período), su descripción lleva «[IVA AAAA-MM]»
+const _ivaFecha=a=>{const m=/\[IVA (\d{4}-\d{2})\]/.exec(a.descripcion||"");return m?m[1]+"-01":a.fecha;};
 async function cargarImpFE(){
   try{impFacturasEmitidas=await sb("facturas_emitidas?select=*&ambiente=eq.produccion&estado=eq.autorizada&order=fecha.asc,cbte_numero.asc&limit=5000");}
   catch(e){impFacturasEmitidas=[];}
   try{
-    const as=await sb("asientos_contables?select=fecha,sociedad,asientos_movimientos(debe,haber,plan_cuentas(codigo))&or=(tipo.eq.gastos_bancarios,origen.eq.cheque_descuento)&anulado=eq.false&limit=2000");
+    const as=await sb("asientos_contables?select=fecha,descripcion,sociedad,asientos_movimientos(debe,haber,plan_cuentas(codigo))&or=(tipo.eq.gastos_bancarios,origen.eq.cheque_descuento)&anulado=eq.false&limit=2000");
     const cods=["1.1.03.001","1.1.03.003","1.1.03.011","1.1.03.012","1.1.03.013"];
-    impIvaBanco=as.map(a=>({fecha:a.fecha,sociedad:a.sociedad,total:_paqR2((a.asientos_movimientos||[]).filter(m=>m.plan_cuentas&&cods.includes(m.plan_cuentas.codigo)).reduce((x,m)=>x+_paqN(m.debe)-_paqN(m.haber),0))})).filter(b=>b.total);
+    impIvaBanco=as.map(a=>({fecha:_ivaFecha(a),sociedad:a.sociedad,total:_paqR2((a.asientos_movimientos||[]).filter(m=>m.plan_cuentas&&cods.includes(m.plan_cuentas.codigo)).reduce((x,m)=>x+_paqN(m.debe)-_paqN(m.haber),0))})).filter(b=>b.total);
   }catch(e){impIvaBanco=[];}
 }
 // Ventas reales del mes (facturas emitidas en producción, las notas de crédito restan). null si ese mes no tiene ninguna.
@@ -30860,12 +30862,12 @@ async function _paqCargar(){
   const r=paqRango(st.mes,"mes");
   let bancos=[];
   try{
-    const as=await sb(`asientos_contables?select=fecha,origen,asientos_movimientos(debe,haber,plan_cuentas(codigo))&or=(tipo.eq.gastos_bancarios,origen.eq.cheque_descuento)&anulado=eq.false&sociedad=eq.${st.soc}&fecha=gte.${r.desde}&fecha=lte.${r.hasta}`);
-    bancos=as.map(a=>{
+    const as=await sb(`asientos_contables?select=fecha,descripcion,origen,asientos_movimientos(debe,haber,plan_cuentas(codigo))&or=(tipo.eq.gastos_bancarios,origen.eq.cheque_descuento)&anulado=eq.false&sociedad=eq.${st.soc}&limit=2000`);
+    bancos=as.filter(a=>{const f=_ivaFecha(a);return f>=r.desde&&f<=r.hasta;}).map(a=>{
       const mv=a.asientos_movimientos||[];
       const sum=cod=>mv.filter(m=>m.plan_cuentas&&m.plan_cuentas.codigo===cod).reduce((x,m)=>x+_paqN(m.debe)-_paqN(m.haber),0);
       const desc=a.origen==="cheque_descuento"; // IVA computable del descuento de cheques (va discriminado al 10,5%)
-      return{fecha:a.fecha,tipo:desc?"Liquidación":"Extracto",concepto:desc?"Banco — descuento de cheques":"Banco — gastos y comisiones",iva:_paqR2(sum("1.1.03.001")+sum("1.1.03.011")+sum("1.1.03.012")+sum("1.1.03.013")),percepcion:_paqR2(sum("1.1.03.003"))};
+      return{fecha:a.fecha,tipo:desc?"Liquidación":"Extracto",concepto:desc?"Banco — descuento de cheques"+(_ivaFecha(a)!==a.fecha?" (computado en este período)":""):"Banco — gastos y comisiones",iva:_paqR2(sum("1.1.03.001")+sum("1.1.03.011")+sum("1.1.03.012")+sum("1.1.03.013")),percepcion:_paqR2(sum("1.1.03.003"))};
     }).filter(b=>b.iva||b.percepcion);
   }catch(e){bancos=[];}
   st.datos=buildPaqueteAuren({soc:st.soc,mes:st.mes,quinc:st.quinc,facturas:impFacturasEmitidas,compras:comprobantes,ops:ordenesGanancias,bancos});
