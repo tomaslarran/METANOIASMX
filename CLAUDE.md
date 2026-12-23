@@ -2730,3 +2730,4 @@ Los commits `6314e63` (botón ✉️ Reenviar comprobante de pago + aviso claro 
 
 ### ✅ Descuento de cheques: criterio confirmado (23 Dic 2026, v221)
 - La contadora confirmó usar la cuenta regularizadora 1.1.01.010, un solo asiento para los intereses y discriminar el crédito fiscal de la operación (computable). El Resumen para Auren ahora incluye ese IVA y percepción (antes solo tomaba el del extracto).
+- **IVA en otro período (v223):** si el IVA de un asiento del banco se toma después, se agrega «[IVA AAAA-MM]» a su descripción (el resumen para Auren y la pestaña IVA lo computan en ese mes; la fecha del asiento no cambia). La pestaña IVA también suma el IVA del extracto y del descuento de cheques (v222). Primer caso: descuento SUDES del 19/11 → 2026-12 (noviembre ya enviado).
