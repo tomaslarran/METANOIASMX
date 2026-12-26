@@ -14448,7 +14448,7 @@ function renderFinanciero(CDEFS){
   const rendActivas=activas.reduce((s,i)=>{
     const movs=cfInvMovs.filter(m=>m.inversion_id===i.id&&m.tipo!=="Aporte de capital");
     const rescatado=movs.reduce((a,m)=>a+(m.monto||0),0);
-    return s+(i.valor_actual||i.capital||0)+rescatado-(i.capital||0);
+    return s+(_invValor(i))+rescatado-(i.capital||0);
   },0);
   const rendRescatadas=rescatadas.reduce((s,i)=>{
     const movs=cfInvMovs.filter(m=>m.inversion_id===i.id);
@@ -21160,7 +21160,7 @@ function _rcobInvOpts(soc){
   const delSoc=i=>i.sociedad===soc||i.sociedad==="Ambas"||["AMPARO","MARIO","Personal"].includes(i.sociedad);
   const activas=cfInversiones.filter(i=>i.estado==="Activa"&&delSoc(i));
   const resc=cfInversiones.filter(i=>i.estado==="Rescatada"&&delSoc(i));
-  const opt=(i,r)=>`<option value="${i.id}">${esc(i.nombre)}${i.entidad?" ("+esc(i.entidad)+")":""} — ${r?"rescatada, se reactiva":"$"+Math.round(i.valor_actual||i.capital||0).toLocaleString("es-AR")}</option>`;
+  const opt=(i,r)=>`<option value="${i.id}">${esc(i.nombre)}${i.entidad?" ("+esc(i.entidad)+")":""} — ${r?"rescatada, se reactiva":"$"+Math.round(_invValor(i)).toLocaleString("es-AR")}</option>`;
   const todas=activas.map(i=>opt(i,false)).join("")+resc.map(i=>opt(i,true)).join("");
   return todas||` <option value="">— Sin inversiones —</option>`;
 }
@@ -21589,7 +21589,7 @@ function calcCapitalProm(inv,movs){
   const capitalProm=Math.round(sumaPond/diasTotal);
   // Rendimiento neto (sin aportes en rescatado)
   const rescates=movs.filter(m=>m.tipo!=="Aporte de capital").reduce((s,m)=>s+(parseFloat(m.monto)||0),0);
-  const ival=parseFloat(inv.valor_actual)||parseFloat(inv.capital)||0;
+  const ival=_invValor(inv);
   const rendReal=(inv.estado==="Activa"?ival:0)+rescates-(parseFloat(inv.capital)||0);
   const tasaTotal=capitalProm>0?(rendReal/capitalProm)*100:0;
   const tna=diasTotal>0?(tasaTotal/diasTotal)*365:0;
@@ -22005,7 +22005,7 @@ function updateCfrResumen(){
   const res=document.getElementById("cfr-resumen");
   if(!monto){res.style.display="none";return}
   if(tipo==="parcial"){
-    const restante=(inv.valor_actual||inv.capital||0)-monto;
+    const restante=(_invValor(inv))-monto;
     res.style.display="";
     res.innerHTML=`Valor restante estimado: <strong>$${Math.round(restante).toLocaleString("es-AR")}</strong>`;
     res.style.color=restante<0?"#FCA5A5":"var(--tx3)";
@@ -22020,9 +22020,11 @@ function updateCfrResumen(){
 }
 
 // Aporte a una inversión: si estaba rescatada se reactiva (mismo nombre, objetivo y calificación); queda como un movimiento más.
+// Saldo de una inversión: 0 es un saldo válido; solo si no hay dato se toma el capital
+function _invValor(i){const v=parseFloat(i.valor_actual);return Number.isFinite(v)?v:(parseFloat(i.capital)||0);}
 function _invPatchAporte(inv,monto){
   const act=inv.estado==="Activa";
-  const p={capital:(parseFloat(inv.capital)||0)+monto,valor_actual:(act?(parseFloat(inv.valor_actual)||parseFloat(inv.capital)||0):0)+monto,updated_at:new Date().toISOString()};
+  const p={capital:(parseFloat(inv.capital)||0)+monto,valor_actual:(act?(_invValor(inv)):0)+monto,updated_at:new Date().toISOString()};
   if(!act){p.estado="Activa";p.fecha_rescate=null;}
   return p;
 }
@@ -22033,7 +22035,7 @@ function openAgregarCapital(id,montoSugerido){
   document.getElementById("mac-info").innerHTML=
     `<strong>${esc(inv.nombre)}</strong> · ${inv.tipo||""} · ${inv.sociedad||""}<br>
      Capital actual: <strong>$${Math.round(inv.capital||0).toLocaleString("es-AR")}</strong> ·
-     Valor actual: <strong style="color:var(--gr)">$${Math.round(inv.valor_actual||inv.capital||0).toLocaleString("es-AR")}</strong>`;
+     Valor actual: <strong style="color:var(--gr)">$${Math.round(_invValor(inv)).toLocaleString("es-AR")}</strong>`;
   document.getElementById("mac-fecha").value=today();
   document.getElementById("mac-monto").value=montoSugerido?String(montoSugerido):"";
   document.getElementById("mac-notas").value="";
@@ -22050,7 +22052,7 @@ function updateMacResumen(){
   const el=document.getElementById("mac-resumen");
   if(!inv||!monto){el.style.display="none";return;}
   const nuevoCapital=(inv.capital||0)+monto;
-  const nuevoValor=(inv.estado==="Activa"?(inv.valor_actual||inv.capital||0):0)+monto;
+  const nuevoValor=(inv.estado==="Activa"?(_invValor(inv)):0)+monto;
   el.style.display="block";
   el.innerHTML=`Nuevo capital: <strong>$${Math.round(nuevoCapital).toLocaleString("es-AR")}</strong> · Nuevo valor: <strong style="color:var(--gr)">$${Math.round(nuevoValor).toLocaleString("es-AR")}</strong>`;
 }
@@ -22097,7 +22099,7 @@ function openRescateModal(id){
   const d=document.getElementById("cfr-info");
   d.innerHTML=`<strong>${esc(inv.nombre)}</strong> · ${inv.tipo||""} · ${inv.sociedad||""}<br>
     Capital original: <strong>$${Math.round(inv.capital||0).toLocaleString("es-AR")}</strong> ·
-    Valor actual: <strong style="color:var(--gr)">$${Math.round(inv.valor_actual||inv.capital||0).toLocaleString("es-AR")}</strong>
+    Valor actual: <strong style="color:var(--gr)">$${Math.round(_invValor(inv)).toLocaleString("es-AR")}</strong>
     ${yaRescatado>0?` · Ya rescatado: <strong style="color:var(--am)">$${Math.round(yaRescatado).toLocaleString("es-AR")}</strong>`:""}
     ${inv.fecha_vencimiento?` · Vence: ${fmt(inv.fecha_vencimiento)}`:""}`;
   document.getElementById("cfr-fecha").value=today();
@@ -22194,7 +22196,7 @@ async function saveRescate(){
       patch.monto_recuperado=totalRecup;
     } else {
       // Parcial: actualizar valor_actual restando lo rescatado
-      const nuevoValor=Math.max(0,(inv.valor_actual||inv.capital||0)-monto);
+      const nuevoValor=Math.max(0,(_invValor(inv))-monto);
       patch.valor_actual=nuevoValor;
     }
     await sb(`cf_inversiones?id=eq.${id}`,{method:"PATCH",body:JSON.stringify(patch)});
@@ -22252,7 +22254,7 @@ function editCFInv(id){
   document.getElementById("cfi-entidad").value=inv.entidad||"";
   document.getElementById("cfi-soc").value=inv.sociedad||"SUDES";
   document.getElementById("cfi-capital").value=inv.capital||"";
-  document.getElementById("cfi-valor").value=inv.valor_actual||"";
+  document.getElementById("cfi-valor").value=inv.valor_actual??"";
   document.getElementById("cfi-inicio").value=inv.fecha_inicio||"";
   document.getElementById("cfi-venc").value=inv.fecha_vencimiento||"";
   document.getElementById("cfi-tasa").value=inv.tasa||"";
@@ -22295,10 +22297,10 @@ function delCFInvMov(movId, invId){
           const patch={updated_at:new Date().toISOString()};
           if(mov.tipo==="Aporte de capital"){
             patch.capital=Math.max(0,(inv.capital||0)-(mov.monto||0));
-            patch.valor_actual=Math.max(0,(inv.valor_actual||inv.capital||0)-(mov.monto||0));
+            patch.valor_actual=Math.max(0,(_invValor(inv))-(mov.monto||0));
           } else {
             // Rescate Parcial: al eliminarlo, ese monto vuelve a estar dentro del fondo
-            patch.valor_actual=(inv.valor_actual||inv.capital||0)+(mov.monto||0);
+            patch.valor_actual=(_invValor(inv))+(mov.monto||0);
           }
           await sb(`cf_inversiones?id=eq.${invId}`,{method:"PATCH",body:JSON.stringify(patch)});
           const idx=cfInversiones.findIndex(i=>i.id===invId);
@@ -22367,7 +22369,7 @@ function calcRendStats(){
   const dSem=new Date(Date.now()-7*864e5).toISOString().slice(0,10);
   const dMes=new Date(Date.now()-30*864e5).toISOString().slice(0,10);
   // Para "hoy" usamos valor_actual como fallback si no hay registro
-  const vHoy=activas.reduce((s,inv)=>{const r=regInvEn(inv,hoy);return s+(r?r.valor:(inv.valor_actual||inv.capital||0));},0);
+  const vHoy=activas.reduce((s,inv)=>{const r=regInvEn(inv,hoy);return s+(r?r.valor:(_invValor(inv)));},0);
   return{hoy:diffPortfolio(dAyer),sem:diffPortfolio(dSem),mes:diffPortfolio(dMes),vHoy};
 }
 
