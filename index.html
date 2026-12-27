@@ -7182,6 +7182,18 @@ async function bibAbrir(id,pagina){
     if(w)w.location.href=url;else window.open(url,"_blank");
   }catch(e){if(w)w.close();toast("No se pudo abrir el archivo","err")}
 }
+// Texto del chat del agente de cursos: se escapa, y se reconocen negritas y citas a la biblioteca
+function _chatIAHtml(t){
+  return esc(t||"").replace(/\*\*(.*?)\*\*/g,"<strong>$1</strong>")
+    .replace(/\[([^\]\n]+)\]\((#bib:[0-9a-f-]{36}(?::\d+)?)\)/g,'<a href="$2" style="color:var(--pur,#7B6BBF);text-decoration:underline">📖 $1</a>')
+    .replace(/\n/g,"<br>");
+}
+// Aprobar (o volver a borrador) un resumen: instructores y administradores
+async function bibAprobar(id,aprobar){
+  try{await sb("rpc/biblioteca_aprobar",{method:"POST",body:JSON.stringify({p_doc:id,p_aprobar:aprobar})});
+    toast(aprobar?"Resumen aprobado: el agente ya lo puede usar":"Volvió a borrador","ok");closeModal("modal-bib");loadBiblioteca()}
+  catch(e){toast("No se pudo: "+String(e.message||e).slice(0,120),"err")}
+}
 // Los enlaces del chat «#bib:<id>:<página>» abren el documento en esa página
 document.addEventListener("click",ev=>{
   const a=ev.target.closest&&ev.target.closest('a[href^="#bib:"]');if(!a)return;
@@ -7369,7 +7381,7 @@ async function bibDetalle(id){
         <div class="fg"><label class="fl">Práctica</label><select class="fs" id="bd-clase"${dis}><option value="">— (todo el programa)</option>${_bib.clases.filter(c=>c.id===d.clase_id||false).map(c=>`<option value="${c.id}" selected>${esc(c.nombre||"Práctica")}</option>`).join("")}</select></div>
         <div class="fg"><label class="fl">Instructor</label><input class="fi" id="bd-instr" list="bu-instrs" value="${esc(d.instructor_nombre||"")}"${dis}><datalist id="bu-instrs">${_bib.instr.map(i=>`<option value="${esc((i.nombre||"")+" "+(i.apellido||""))}">`).join("")}</datalist></div>`:""}
       <div class="fg form-full"><label class="fl">Resumen <span style="font-weight:400;color:var(--tx3)">— es lo que lee el agente de cursos en lugar del documento completo</span></label>
-        <textarea class="fta" id="bd-res" style="min-height:150px"${dis} placeholder="Todavía no hay resumen. Podés escribirlo o pegarlo acá.">${esc(d.resumen||"")}</textarea></div>
+        <textarea class="fta" id="bd-res" style="min-height:${adm?150:320}px"${adm?"":" readonly"} placeholder="Todavía no hay resumen. Podés escribirlo o pegarlo acá.">${esc(d.resumen||"")}</textarea></div>
       ${adm?`<div class="fg"><label class="fl">Estado del resumen</label><select class="fs" id="bd-resest">${[["sin_resumen","Sin resumen"],["borrador","Borrador"],["aprobado","Aprobado"]].map(([k,t])=>`<option value="${k}"${k===d.resumen_estado?" selected":""}>${t}</option>`).join("")}</select></div>
       <div class="fg" style="display:flex;align-items:flex-end"><label class="toggle-row" style="gap:8px"><input type="checkbox" id="bd-vig"${d.vigente?" checked":""}> <span class="toggle-label">Vigente</span></label></div>`:""}
     </div>
@@ -7377,6 +7389,9 @@ async function bibDetalle(id){
       ${adm?`<button class="btn sm" style="color:var(--re);margin-right:auto" onclick="bibEliminar('${d.id}')">🗑 Eliminar</button><button class="btn sm sec" onclick="bibReindexar('${d.id}')" title="Vuelve a leer el texto del archivo">↻ Reindexar texto</button>`:""}
       ${adm&&_bibEsPdf(d)&&["sin_texto","error"].includes(d.texto_estado)?`<button class="btn sm sec" onclick="bibIAUno('${d.id}','leer')">📖 Leer con IA</button>`:""}
       ${adm&&d.texto_estado==="listo"?`<button class="btn sm sec" onclick="bibIAUno('${d.id}','resumir')">✨ Resumir con IA</button>`:""}
+      ${!adm&&loggedUser?.rol==="instructor"&&d.coleccion==="programa_practica"&&d.resumen?(d.resumen_estado==="aprobado"
+        ?`<span style="font-size:11px;color:var(--tx3);margin-right:auto">Aprobado${d.resumen_aprobado_por?" por "+esc(d.resumen_aprobado_por):""}</span><button class="btn sm sec" onclick="bibAprobar('${d.id}',false)">↩ Volver a borrador</button>`
+        :`<button class="btn pri" onclick="bibAprobar('${d.id}',true)" style="margin-right:auto">✅ Aprobar resumen</button>`):""}
       <button class="btn sec" onclick="closeModal('modal-bib')">Cerrar</button>
       <button class="btn sec" onclick="bibAbrir('${d.id}')">Abrir archivo</button>
       ${adm?`<button class="btn pri" onclick="bibGuardar('${d.id}')">Guardar</button>`:""}
@@ -12509,7 +12524,7 @@ async function cargarChatCurso(id,nombre){
             <div style="background:var(--pl);border-radius:10px;padding:10px 14px;font-size:13px;color:var(--tx)">${esc(m.content)}</div>
           </div>`;
         }else{
-          const html=(m.content||"").replace(/\*\*(.*?)\*\*/g,"<strong>$1</strong>").replace(/\n/g,"<br>");
+          const html=_chatIAHtml(m.content);
           let bubble=`<div style="background:var(--surf2);border-radius:10px;padding:10px 14px;font-size:13px;color:var(--tx);max-width:85%">${html}`;
           if(m.escenario){
             const escIdx=_cursoEscenarios.length;
@@ -13546,7 +13561,7 @@ async function sendCursoIA(){
       }
       const loadEl=document.getElementById(loadId);
       if(loadEl){
-        const html=textoDisplay.replace(/\*\*(.*?)\*\*/g,"<strong>$1</strong>").replace(/\n/g,"<br>");
+        const html=_chatIAHtml(textoDisplay);
         loadEl.style.color="var(--tx)";
         loadEl.innerHTML=html;
         if(escJson){
