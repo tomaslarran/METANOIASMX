@@ -7085,6 +7085,7 @@ async function _bibIALlamar(cuerpo){
   }
   throw ultimo;
 }
+const _bibPagConTexto=t=>String(t||"").trim().length>=80;
 async function _bibLeerDoc(d,progreso){
   await _extCargarPdfJs();
   progreso("Descargando el archivo…");
@@ -7093,8 +7094,8 @@ async function _bibLeerDoc(d,progreso){
   const pdf=await pdfjsLib.getDocument({data:new Uint8Array(await r.arrayBuffer())}).promise;
   const hechas=new Set();
   for(let desde=0;;desde+=1000){
-    const f=await sb(`biblioteca_paginas?select=pagina,etiqueta&doc_id=eq.${d.id}&order=pagina&offset=${desde}&limit=1000`);
-    f.filter(x=>(x.etiqueta||"").includes(_BIB_IA_MARCA)).forEach(x=>hechas.add(x.pagina));
+    const f=await sb(`biblioteca_paginas?select=pagina,etiqueta,texto&doc_id=eq.${d.id}&order=pagina&offset=${desde}&limit=1000`);
+    f.filter(x=>(x.etiqueta||"").includes(_BIB_IA_MARCA)||_bibPagConTexto(x.texto)).forEach(x=>hechas.add(x.pagina));   // las que ya tienen texto no se vuelven a pagar
     if(f.length<1000)break;
   }
   const faltan=[];for(let p=1;p<=pdf.numPages;p++)if(!hechas.has(p))faltan.push(p);
@@ -7234,7 +7235,9 @@ async function _bibIndexar(docId,file,progreso){
     console.warn("bib extraer:",e);await sb(`biblioteca_documentos?id=eq.${docId}`,{method:"PATCH",body:JSON.stringify({texto_estado:"error",updated_at:new Date().toISOString()})});return "error";
   }
   const items=r.items.filter(i=>i.texto);
-  const estado=items.reduce((s,i)=>s+i.texto.length,0)<200?"sin_texto":"listo";
+  // PDF mixto (la resolución en texto y el resto escaneado): no está "listo" hasta leer las páginas que faltan
+  const esPdf=file.name.toLowerCase().endsWith(".pdf");
+  const estado=items.reduce((s,i)=>s+i.texto.length,0)<200||(esPdf&&items.filter(i=>_bibPagConTexto(i.texto)).length<r.paginas*0.8)?"sin_texto":"listo";
   await sb(`biblioteca_paginas?doc_id=eq.${docId}`,{method:"DELETE"}).catch(()=>{});
   for(let i=0;i<items.length;i+=40){
     if(progreso)progreso(`Guardando el texto… ${Math.min(i+40,items.length)} de ${items.length}`);
