@@ -38,8 +38,10 @@ function mailHtml(i: { nombre?: string; apellido?: string; genero?: string }, li
     ${p("Somos el <strong>centro contratado por el Ministerio de Salud Pública de la Provincia de Salta</strong> para la capacitación y el entrenamiento con simulación de médicos residentes y profesionales especialistas, según la <strong>Resolución N° 2173 del 1 de diciembre de 2026</strong>.")}
     ${p(`En el marco de ese contrato, usted figura como ${rol} de una de las residencias. Vamos a trabajar juntos en las prácticas de sus residentes: planificación, registro de asistencia, certificación de horas y evaluación. Nuestra idea es acompañar la formación que usted ya realiza, por lo que esto no debería representarle una sobrecarga horaria ni laboral.`)}
     ${p("Además, diseñamos una herramienta que facilitará el desarrollo del proyecto. En los próximos días nos estaremos contactando para mostrársela.")}
+    ${p("Contamos además con algunos de los programas de residencia que el Ministerio nos brindó. Más adelante le vamos a pedir que confirme el que corresponde a la suya.")}
     ${p("Para comenzar, necesitamos que sus datos estén correctos. Le pedimos que los revise en el siguiente enlace. Le lleva dos minutos y no necesita usuario ni contraseña.")}
-    <p style="margin:20px 0"><a href="${esc(link)}" style="background:#2E2868;color:#fff;text-decoration:none;padding:11px 22px;border-radius:8px;display:inline-block">Revisar mis datos</a></p>
+    <table role="presentation" cellspacing="0" cellpadding="0" style="margin:20px 0"><tr><td bgcolor="#2E2868" style="border-radius:8px;padding:11px 22px"><a href="${esc(link)}" style="color:#ffffff;text-decoration:none"><span style="color:#ffffff;font-weight:bold">Revisar mis datos</span></a></td></tr></table>
+    <p style="margin:0 0 12px;font-size:12px;color:#777">Si el botón no funciona, copie este enlace en su navegador:<br><a href="${esc(link)}">${esc(link)}</a></p>
     <p style="margin:0 0 12px;font-size:12px;color:#777">El enlace es personal y vence en ${DIAS} días, así que le pedimos no reenviarlo. Sus datos se usan únicamente para el programa, los certificados y la plataforma de cursos. Ante cualquier duda, responda este mail.</p>
     ${p("Muchas gracias.<br>Equipo Metanoia SMX")}
   </div>`;
