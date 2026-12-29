@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Confirme sus datos · Metanoia SMX</title>
+<style>
+body{font-family:Arial,sans-serif;background:#f5f4fa;color:#222;margin:0;padding:24px 16px}
+main{max-width:600px;margin:0 auto;background:#fff;border-radius:14px;padding:24px;box-shadow:0 2px 14px rgba(46,40,104,.12)}
+h1{font-size:20px;color:#2E2868;margin:0 0 4px}p.sub{font-size:14px;color:#666;margin:0 0 18px}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+label{display:block;font-size:13px;color:#444}
+input[type=text],input[type=email],input[type=tel]{width:100%;box-sizing:border-box;margin-top:4px;padding:10px;border:1px solid #ccc;border-radius:8px;font-size:15px}
+.ok{display:flex;gap:8px;align-items:center;margin:16px 0}
+button{background:#2E2868;color:#fff;border:0;border-radius:8px;padding:12px 24px;font-size:15px;cursor:pointer}
+button:disabled{opacity:.6}
+#msg{font-size:14px;margin-top:14px;min-height:20px}
+</style>
+</head>
+<body>
+<main>
+<h1>Sus datos</h1>
+<p class="sub">Programa de simulación para residencias · Metanoia SMX. Corrija lo que esté mal y complete lo que falte.</p>
+<form id="f" hidden>
+<div class="g">
+<label>Nombre<input type="text" name="nombre" autocomplete="given-name" required></label>
+<label>Apellido<input type="text" name="apellido" autocomplete="family-name" required></label>
+<label>DNI<input type="text" name="dni" inputmode="numeric"></label>
+<label>CUIT<input type="text" name="cuit" inputmode="numeric"></label>
+<label>Email<input type="email" name="email" autocomplete="email" required></label>
+<label>Teléfono<input type="tel" name="telefono" autocomplete="tel"></label>
+<label>Matrícula<input type="text" name="matricula"></label>
+<label>Especialidad<input type="text" name="especialidad"></label>
+<label style="grid-column:1/-1">Hospital o institución<input type="text" name="institucion"></label>
+</div>
+<label class="ok"><input type="checkbox" id="conf" required> Confirmo que estos datos son correctos</label>
+<button id="btn">Guardar mis datos</button>
+</form>
+<div id="msg" role="status">Cargando…</div>
+</main>
+<script>
+const FN="https://jppxmdvddvbsvymogvcp.supabase.co/functions/v1/confirmar-datos",KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpwcHhtZHZkZHZic3Z5bW9ndmNwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUyMjcyODAsImV4cCI6MjA5MDgwMzI4MH0.KPAqCKfUteE3XK9QFqb_44Hm8jYQxfjVLkrlyGvaMhE";
+const token=new URLSearchParams(location.hash.slice(1)).get("t")||"";
+const f=document.getElementById("f"),msg=document.getElementById("msg"),btn=document.getElementById("btn");
+async function api(cuerpo){
+  const r=await fetch(FN,{method:"POST",headers:{"Content-Type":"application/json",apikey:KEY,Authorization:"Bearer "+KEY},body:JSON.stringify(cuerpo)});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok||j.error)throw new Error(j.error||"No se pudo conectar. Intente de nuevo en unos minutos.");
+  return j;
+}
+(async()=>{
+  try{
+    if(!token)throw new Error("Abra esta página desde el enlace que le llegó por mail.");
+    const j=await api({accion:"ver",token});
+    for(const [k,v] of Object.entries(j.datos)){const i=f.elements[k];if(i){i.value=v;if(!v)i.placeholder="Falta completar";}}
+    f.hidden=false;
+    msg.textContent=j.prueba?"PRUEBA: datos inventados, lo que guarde no cambia nada.":j.respondido?"Ya había respondido. Puede corregir y volver a guardar.":"";
+  }catch(e){msg.textContent=e.message;}
+})();
+f.addEventListener("submit",async ev=>{
+  ev.preventDefault();btn.disabled=true;msg.textContent="Guardando…";
+  try{
+    const datos=Object.fromEntries(new FormData(f));
+    const j=await api({accion:"guardar",token,datos});
+    msg.textContent="¡Gracias! Sus datos quedaron registrados."+(j.en_revision.length?" Algunos cambios los vamos a revisar antes de aplicarlos.":"")+(j.prueba?" (Prueba: no se cambió nada.)":"");
+  }catch(e){msg.textContent=e.message;}
+  btn.disabled=false;
+});
+</script>
+</body>
+</html>

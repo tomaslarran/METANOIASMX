@@ -1683,6 +1683,7 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
     <div class="pg-header-actions">
       <button class="btn admin-only-el" onclick="cuitDniAbrir('instructores')" title="Calcular el CUIT desde el DNI y confirmarlo en ARCA">🔎 CUIT desde DNI</button>
       <button class="btn admin-only-el" onclick="instAbrirInvitarPanel()" title="Crear el usuario del panel a los instructores (les llega un mail para entrar)">✉️ Invitar al panel</button>
+      <button class="btn admin-only-el" onclick="cdAbrir()" title="Pedir a los instructores del convenio que revisen sus datos por un enlace personal">📨 Confirmar datos</button>
       <button class="btn admin-only-el" id="inst-btn-plat" onclick="instAbrirEnvioPlataforma()" title="Dar de alta a los instructores en la plataforma e-learning">🌐 Enviar a la plataforma</button>
       <button class="btn pri inst-hide-instructor" onclick="openNewModal()">+ Nuevo instructor</button>
     </div>
@@ -13832,6 +13833,98 @@ function renderInstructores(){
         ${ro?"":(()=>{const nt=(p.notas||"").replace(/^🎓 Instructor capacitado UNT\s*·?\s*/,"");return nt?`<div class="entity-row" style="color:var(--tx3);font-style:italic">${esc(nt.slice(0,60))}${nt.length>60?"...":""}</div>`:"";})()}
       </div>
     </div>`).join("")}</div>`;
+}
+
+// ── Confirmación de datos de instructores del convenio (enlace personal; solo admin) ──
+let _cd={lista:[],conf:[],sel:new Set()};
+const _CD_ET={nombre:"Nombre",apellido:"Apellido",dni:"DNI",cuit:"CUIT",email:"Email",telefono:"Teléfono",matricula:"Matrícula",especialidad:"Especialidad",institucion:"Institución"};
+async function cdAbrir(){
+  if(loggedUser?.rol!=="admin"){toast("Solo administradores","err");return;}
+  document.getElementById("modal-cd")?.remove();
+  const el=document.createElement("div");el.id="modal-cd";
+  el.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:10001;display:flex;align-items:center;justify-content:center;padding:16px";
+  el.onclick=e=>{if(e.target===el)el.remove();};
+  el.innerHTML=`<div style="background:var(--surf);border-radius:14px;padding:20px;width:100%;max-width:700px;max-height:90vh;display:flex;flex-direction:column">
+    <div style="font-weight:700;font-size:15px">📨 Confirmar datos de instructores del convenio</div>
+    <div style="font-size:12px;color:var(--tx3);margin:4px 0 12px">A cada uno le llega el mail de la Resolución 2173 con un enlace personal (vence en 15 días) para revisar sus datos.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <button class="btn sm sec" id="cd-prueba" onclick="cdPrueba()">✉️ Mandarme una prueba</button>
+      <button class="btn sm" onclick="cdTildarSinEnviar()">Tildar los que no recibieron</button></div>
+    <div id="cd-list" style="overflow-y:auto;flex:1;border:1px solid var(--b);border-radius:8px;min-height:120px"><div style="padding:14px;font-size:12px">Cargando…</div></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:8px">
+      <span id="cd-cnt" style="font-size:12px;color:var(--tx3)"></span>
+      <div style="display:flex;gap:8px"><button class="btn sm" onclick="document.getElementById('modal-cd').remove()">Cerrar</button>
+      <button class="btn pri sm" id="cd-enviar" onclick="cdEnviar()">Enviar a los tildados</button></div></div></div>`;
+  document.body.appendChild(el);
+  _cd.sel=new Set();await cdCargar();
+}
+async function cdCargar(){
+  const box=document.getElementById("cd-list");
+  try{
+    const [asig,conf]=await Promise.all([
+      sb("curso_instructores?select=instructores(id,nombre,apellido,email,activo),cursos!inner(linea_negocio)&cursos.linea_negocio=eq.MSP%20%2F%20Convenio&limit=1000"),
+      sb("confirmaciones_instructor?select=id,instructor_id,enviado_en,abierto_en,respondido_en,cambios,pendientes,vence_en&prueba=eq.false&order=created_at.desc&limit=1000")]);
+    const m=new Map();asig.forEach(a=>{const i=a.instructores;if(i&&i.activo!==false)m.set(i.id,i);});
+    _cd.lista=[...m.values()].sort((a,b)=>(a.apellido||"").localeCompare(b.apellido||""));
+    _cd.conf=conf;cdRender();
+  }catch(e){box.innerHTML=`<div style="padding:14px;font-size:12px;color:var(--re)">No se pudo cargar (¿corriste sql_confirmar_datos.sql?): ${esc(String(e.message||e).slice(0,160))}</div>`;}
+}
+const _cdUlt=id=>_cd.conf.find(c=>c.instructor_id===id&&c.respondido_en)||_cd.conf.find(c=>c.instructor_id===id);
+function cdRender(){
+  const box=document.getElementById("cd-list");if(!box)return;
+  box.innerHTML=_cd.lista.map(i=>{
+    const c=_cdUlt(i.id),camb=c?.cambios?Object.keys(c.cambios):[],pend=c?.pendientes;
+    const est=!c?"Sin enviar":pend?"⚠️ Para aprobar":c.respondido_en?(camb.length?"✅ Corrigió":"✅ Confirmó"):c.abierto_en?"Abrió, sin responder":c.enviado_en?"Enviado "+fmt(String(c.enviado_en).slice(0,10)):"Enlace creado";
+    return `<div style="padding:9px 12px;border-bottom:1px solid var(--b);font-size:12px">
+      <div style="display:flex;gap:8px;align-items:center">
+        <input type="checkbox" ${_cd.sel.has(i.id)?"checked":""} ${i.email?"":"disabled"} onchange="this.checked?_cd.sel.add('${i.id}'):_cd.sel.delete('${i.id}');_cdCont()">
+        <div style="flex:1;min-width:0"><b>${esc((i.apellido||"")+", "+(i.nombre||""))}</b><div style="color:var(--tx3)">${i.email?esc(i.email):"Sin email"}</div></div>
+        <span>${est}</span>
+        <button class="btn sm" title="Copiar un enlace personal para mandar por WhatsApp" onclick="cdEnlace('${i.id}')">🔗</button></div>
+      ${camb.length?`<div style="color:var(--tx3);margin:4px 0 0 24px">Actualizado: ${camb.map(k=>esc(_CD_ET[k]||k)).join(", ")}</div>`:""}
+      ${pend?`<div style="margin:6px 0 0 24px">${Object.entries(pend).map(([k,v])=>`<div>${esc(_CD_ET[k]||k)}: <span style="text-decoration:line-through;color:var(--tx3)">${esc(v.antes||"vacío")}</span> → <b>${esc(v.despues)}</b></div>`).join("")}
+        ${pend.email?`<div style="color:var(--tx3)">Cambiar el email acá no cambia el usuario con el que entra al panel.</div>`:""}
+        <button class="btn sm pri" onclick="cdResolver('${c.id}',true)">Aprobar</button> <button class="btn sm" onclick="cdResolver('${c.id}',false)">Rechazar</button></div>`:""}
+    </div>`;}).join("")||`<div style="padding:14px;font-size:12px">No hay instructores asignados a residencias del convenio.</div>`;
+  _cdCont();
+}
+function _cdCont(){const el=document.getElementById("cd-cnt");if(el)el.textContent=`${_cd.lista.length} instructores · ${_cd.lista.filter(i=>_cdUlt(i.id)?.respondido_en).length} respondieron · ${_cd.sel.size} tildados`;}
+function cdTildarSinEnviar(){_cd.lista.forEach(i=>{if(i.email&&!_cd.conf.some(c=>c.instructor_id===i.id&&c.enviado_en))_cd.sel.add(i.id);});cdRender();}
+async function _cdLlamar(body){
+  const r=await fetchEdge("confirmar-datos",body);const j=await r.json().catch(()=>({}));
+  if(!r.ok||j.error)throw new Error(j.error||("Error "+r.status));
+  return j;
+}
+async function cdPrueba(){
+  const b=document.getElementById("cd-prueba");b.disabled=true;
+  try{const j=await _cdLlamar({accion:"prueba"});toast("Prueba enviada a "+j.enviado_a,"ok");}
+  catch(e){toast("No se pudo enviar (¿está deployada confirmar-datos?): "+String(e.message).slice(0,120),"err");}
+  b.disabled=false;
+}
+async function cdEnviar(){
+  const ids=[..._cd.sel];
+  if(!ids.length){toast("Tildá a quién enviarle","inf");return;}
+  if(!confirm(`Se va a mandar el mail a ${ids.length} instructor${ids.length===1?"":"es"}. ¿Enviar?`))return;
+  const b=document.getElementById("cd-enviar");b.disabled=true;let ok=0;const mal=[];
+  for(const id of ids){
+    b.textContent=`Enviando ${ok+mal.length+1} de ${ids.length}…`;
+    try{await _cdLlamar({accion:"enviar",instructor_id:id});ok++;_cd.sel.delete(id);}
+    catch(e){mal.push(e.message);}
+  }
+  b.disabled=false;b.textContent="Enviar a los tildados";
+  toast(`${ok} enviado${ok===1?"":"s"}${mal.length?` · ${mal.length} con error: ${String(mal[0]).slice(0,80)}`:""}`,mal.length?"err":"ok");
+  await cdCargar();
+}
+async function cdEnlace(id){
+  if(!confirm("Se crea un enlace nuevo (anula el que ya tenga). ¿Seguimos?"))return;
+  try{const j=await _cdLlamar({accion:"enlace",instructor_id:id});
+    try{await navigator.clipboard.writeText(j.link);toast("Enlace copiado","ok");}catch(_){prompt("Copiá el enlace",j.link);}
+    await cdCargar();
+  }catch(e){toast(String(e.message).slice(0,120),"err");}
+}
+async function cdResolver(id,aprobar){
+  try{await _cdLlamar({accion:"resolver",id,aprobar});toast(aprobar?"Cambios aplicados":"Cambios descartados","ok");await cdCargar();}
+  catch(e){toast(String(e.message).slice(0,120),"err");}
 }
 
 // ── Invitar instructores al panel (crea su usuario con rol instructor; solo admin) ──
