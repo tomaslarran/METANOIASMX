@@ -1,7 +1,7 @@
 // Confirmación de datos de instructores por enlace personal (sin usuario ni contraseña).
 // DEPLOY: con «Verify JWT» DESACTIVADO (la función valida ella misma).
 //   Público (con el token del enlace): ver · guardar
-//   Solo administradores (con sesión):  prueba · enviar · enlace · resolver
+//   Solo administradores (con sesión):  prueba · enviar · recordar · enlace · resolver
 // Secrets: SMTP_HOST / SMTP_USER / SMTP_PASS, PANEL_URL y, opcional, DATOS_RESPONDER_A.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import nodemailer from "npm:nodemailer@6.9.9";
@@ -27,11 +27,23 @@ function cuitValido(c: string) {
   return Number(c[10]) === (v === 11 ? 0 : v === 10 ? 9 : v);
 }
 
-function mailHtml(i: { nombre?: string; apellido?: string; genero?: string }, link: string) {
+function mailHtml(i: { nombre?: string; apellido?: string; genero?: string }, link: string, recordatorio = false) {
   const g = String(i.genero ?? "").trim().toLowerCase()[0];
   const saludo = g === "f" ? "Estimada Dra." : g === "m" ? "Estimado Dr." : "Estimado/a";
   const rol = g === "f" ? "instructora" : g === "m" ? "instructor" : "instructor/a";
   const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`;
+  const boton = `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:20px 0"><tr><td bgcolor="#2E2868" style="border-radius:8px;padding:11px 22px"><a href="${esc(link)}" style="color:#ffffff;text-decoration:none"><span style="color:#ffffff;font-weight:bold">Revisar mis datos</span></a></td></tr></table>
+    <p style="margin:0 0 12px;font-size:12px;color:#777">Si el botón no funciona, copie este enlace en su navegador:<br><a href="${esc(link)}">${esc(link)}</a></p>`;
+  if (recordatorio) {
+    return `<div style="font-family:Arial,sans-serif;max-width:580px;margin:0 auto;color:#222;font-size:14px;line-height:1.6">
+    ${p(`${saludo} ${esc(`${i.nombre ?? ""} ${i.apellido ?? ""}`.trim())}:`)}
+    ${p("Hace unos días le pedimos que revisara sus datos en el marco del programa de simulación para residencias (Resolución N° 2173 del Ministerio de Salud Pública de Salta). Todavía no recibimos su respuesta.")}
+    ${p("Le lleva dos minutos y no necesita usuario ni contraseña.")}
+    ${boton}
+    ${p(`El enlace es personal y vence en ${DIAS} días. Ante cualquier duda, responda este mail.`)}
+    ${p("Muchas gracias.<br>Equipo Metanoia SMX")}
+  </div>`;
+  }
   return `<div style="font-family:Arial,sans-serif;max-width:580px;margin:0 auto;color:#222;font-size:14px;line-height:1.6">
     ${p(`${saludo} ${esc(`${i.nombre ?? ""} ${i.apellido ?? ""}`.trim())}:`)}
     ${p("Somos <strong>Metanoia SMX</strong>, unidad académica de simulación médica de SUDES S.A.S., en Salta, declarada de interés provincial por el Decreto N° 447/2025.")}
@@ -40,8 +52,7 @@ function mailHtml(i: { nombre?: string; apellido?: string; genero?: string }, li
     ${p("Además, diseñamos una herramienta que facilitará el desarrollo del proyecto. En los próximos días nos estaremos contactando para mostrársela.")}
     ${p("Contamos además con algunos de los programas de residencia que el Ministerio nos brindó. Más adelante le vamos a pedir que confirme su programa, su residencia y sus residentes; para eso le enviaremos el listado de residentes que tenemos registrado en nuestra base de datos.")}
     ${p("Para comenzar, necesitamos que sus datos estén correctos. Le pedimos que los revise en el siguiente enlace. Le lleva dos minutos y no necesita usuario ni contraseña.")}
-    <table role="presentation" cellspacing="0" cellpadding="0" style="margin:20px 0"><tr><td bgcolor="#2E2868" style="border-radius:8px;padding:11px 22px"><a href="${esc(link)}" style="color:#ffffff;text-decoration:none"><span style="color:#ffffff;font-weight:bold">Revisar mis datos</span></a></td></tr></table>
-    <p style="margin:0 0 12px;font-size:12px;color:#777">Si el botón no funciona, copie este enlace en su navegador:<br><a href="${esc(link)}">${esc(link)}</a></p>
+    ${boton}
     <p style="margin:0 0 12px;font-size:12px;color:#777">El enlace es personal y vence en ${DIAS} días, así que le pedimos no reenviarlo. Sus datos se usan únicamente para el programa, los certificados y la plataforma de cursos. Ante cualquier duda, responda este mail.</p>
     ${p("Muchas gracias.<br>Equipo Metanoia SMX")}
   </div>`;
@@ -152,8 +163,9 @@ Deno.serve(async (req) => {
       return responder({ ok: true });
     }
 
-    if (!["prueba", "enviar", "enlace"].includes(accion)) return responder({ error: "Acción desconocida" }, 400);
+    if (!["prueba", "enviar", "enlace", "recordar"].includes(accion)) return responder({ error: "Acción desconocida" }, 400);
     const prueba = accion === "prueba";
+    const recordatorio = accion === "recordar" || (prueba && !!body.recordatorio);
     let inst: { id: string | null; nombre?: string; apellido?: string; genero?: string; email?: string } =
       { id: null, nombre: "Ana", apellido: "Ejemplo", genero: "f", email: user.email };
     if (!prueba) {
@@ -164,10 +176,16 @@ Deno.serve(async (req) => {
     const para = String(inst.email ?? "").trim();
     if (accion !== "enlace" && !EMAIL.test(para)) return responder({ error: "No tiene un email válido" }, 400);
 
+    if (accion === "recordar") {
+      const { data: previas } = await sb.from("confirmaciones_instructor").select("enviado_en,respondido_en").eq("instructor_id", inst.id);
+      if (!previas?.some((f) => f.enviado_en)) return responder({ error: "Todavía no se le envió el primer mail" }, 400);
+      if (previas.some((f) => f.respondido_en)) return responder({ error: "Ya respondió" }, 400);
+    }
+
     const token = nuevoToken();
     const link = `${PANEL}confirmar-datos.html#t=${token}`;
     // Un enlace nuevo anula los anteriores de la misma persona
-    if (inst.id) await sb.from("confirmaciones_instructor").update({ vence_en: new Date().toISOString() }).eq("instructor_id", inst.id).gt("vence_en", new Date().toISOString());
+    if (inst.id && !recordatorio) await sb.from("confirmaciones_instructor").update({ vence_en: new Date().toISOString() }).eq("instructor_id", inst.id).gt("vence_en", new Date().toISOString());
     const { data: fila, error: errorFila } = await sb.from("confirmaciones_instructor").insert({
       instructor_id: inst.id, token_hash: await huella(token), email: para || null, prueba, creado_por: yo.nombre,
       vence_en: new Date(Date.now() + DIAS * 86400000).toISOString(),
@@ -183,8 +201,8 @@ Deno.serve(async (req) => {
       from: `"Metanoia SMX" <${Deno.env.get("SMTP_USER")}>`,
       replyTo: Deno.env.get("DATOS_RESPONDER_A") || "tlarran@metanoiasmx.com",
       to: para,
-      subject: `${prueba ? "[PRUEBA] " : ""}Resolución N° 2173 · Programa de simulación para residencias · Confirme sus datos`,
-      html: mailHtml(inst, link),
+      subject: `${prueba ? "[PRUEBA] " : ""}${recordatorio ? "Recordatorio: " : ""}Resolución N° 2173 · Programa de simulación para residencias · Confirme sus datos`,
+      html: mailHtml(inst, link, recordatorio),
     });
     await sb.from("confirmaciones_instructor").update({ enviado_en: new Date().toISOString() }).eq("id", fila.id);
     return responder({ ok: true, enviado_a: para });

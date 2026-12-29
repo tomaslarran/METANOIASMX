@@ -13849,7 +13849,9 @@ async function cdAbrir(){
     <div style="font-size:12px;color:var(--tx3);margin:4px 0 12px">A cada uno le llega el mail de la Resolución 2173 con un enlace personal (vence en 15 días) para revisar sus datos.</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
       <button class="btn sm sec" id="cd-prueba" onclick="cdPrueba()">✉️ Mandarme una prueba</button>
-      <button class="btn sm" onclick="cdTildarSinEnviar()">Tildar los que no recibieron</button></div>
+      <button class="btn sm" onclick="cdTildarSinEnviar()">Tildar los que no recibieron</button>
+      <button class="btn sm sec" onclick="cdPrueba(true)">Probar recordatorio</button>
+      <button class="btn sm pri" id="cd-recordar" onclick="cdRecordar()">🔔 Recordar a los que no respondieron</button></div>
     <div id="cd-list" style="overflow-y:auto;flex:1;border:1px solid var(--b);border-radius:8px;min-height:120px"><div style="padding:14px;font-size:12px">Cargando…</div></div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:8px">
       <span id="cd-cnt" style="font-size:12px;color:var(--tx3)"></span>
@@ -13874,7 +13876,7 @@ function cdRender(){
   const box=document.getElementById("cd-list");if(!box)return;
   box.innerHTML=_cd.lista.map(i=>{
     const c=_cdUlt(i.id),camb=c?.cambios?Object.keys(c.cambios):[],pend=c?.pendientes;
-    const est=!c?"Sin enviar":pend?"⚠️ Para aprobar":c.respondido_en?(camb.length?"✅ Corrigió":"✅ Confirmó"):c.abierto_en?"Abrió, sin responder":c.enviado_en?"Enviado "+fmt(String(c.enviado_en).slice(0,10)):"Enlace creado";
+    const est=!c?"Sin enviar":pend?"⚠️ Para aprobar":c.respondido_en?(camb.length?"✅ Corrigió":"✅ Confirmó"):c.abierto_en?"Abrió, sin responder":c.enviado_en?(_cdEnvios(i.id).length>1?"Recordado ":"Enviado ")+fmt(String(c.enviado_en).slice(0,10)):"Enlace creado";
     return `<div style="padding:9px 12px;border-bottom:1px solid var(--b);font-size:12px">
       <div style="display:flex;gap:8px;align-items:center">
         <input type="checkbox" ${_cd.sel.has(i.id)?"checked":""} ${i.email?"":"disabled"} onchange="this.checked?_cd.sel.add('${i.id}'):_cd.sel.delete('${i.id}');_cdCont()">
@@ -13895,9 +13897,25 @@ async function _cdLlamar(body){
   if(!r.ok||j.error)throw new Error(j.error||("Error "+r.status));
   return j;
 }
-async function cdPrueba(){
+const _cdEnvios=id=>_cd.conf.filter(c=>c.instructor_id===id&&c.enviado_en);
+async function cdRecordar(){
+  const hace48=Date.now()-48*3600000;
+  const sinResp=_cd.lista.filter(i=>i.email&&_cdEnvios(i.id).length&&!_cd.conf.some(c=>c.instructor_id===i.id&&c.respondido_en));
+  const ids=sinResp.filter(i=>!_cdEnvios(i.id).some(c=>new Date(c.enviado_en).getTime()>hace48)).map(i=>i.id);
+  if(!ids.length){toast(sinResp.length?"Todos los que faltan recibieron un mail hace menos de 48 horas":"No hay nadie pendiente de respuesta","inf");return;}
+  if(!confirm(`Se va a mandar el recordatorio a ${ids.length} instructor${ids.length===1?"":"es"} que no respondieron. ¿Enviar?`))return;
+  const b=document.getElementById("cd-recordar");b.disabled=true;let ok=0;const mal=[];
+  for(const id of ids){
+    b.textContent=`Enviando ${ok+mal.length+1} de ${ids.length}…`;
+    try{await _cdLlamar({accion:"recordar",instructor_id:id});ok++;}catch(e){mal.push(e.message);}
+  }
+  b.disabled=false;b.textContent="🔔 Recordar a los que no respondieron";
+  toast(`${ok} recordatorio${ok===1?"":"s"} enviado${ok===1?"":"s"}${mal.length?` · ${mal.length} con error: ${String(mal[0]).slice(0,80)}`:""}`,mal.length?"err":"ok");
+  await cdCargar();
+}
+async function cdPrueba(recordatorio){
   const b=document.getElementById("cd-prueba");b.disabled=true;
-  try{const j=await _cdLlamar({accion:"prueba"});toast("Prueba enviada a "+j.enviado_a,"ok");}
+  try{const j=await _cdLlamar({accion:"prueba",recordatorio:!!recordatorio});toast("Prueba enviada a "+j.enviado_a,"ok");}
   catch(e){toast("No se pudo enviar (¿está deployada confirmar-datos?): "+String(e.message).slice(0,120),"err");}
   b.disabled=false;
 }
