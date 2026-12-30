@@ -25868,7 +25868,7 @@ async function feChequesParaCobro(f){
   return (Array.isArray(rows)?rows:[]).filter(c=>{
     const n=String(c.notas||"");
     if(!_fcEsCheque(c)||n.includes(FE_TAG_COBRO_ASENTADO)||!libre(c))return false;
-    if(feEsAnticipoCartera(n))return ["Pendiente","Cobrado","Descontado"].includes(c.estado);
+    if(feEsAnticipoCartera(n))return ["Pendiente","Cobrado","Descontado","Endosado"].includes(c.estado);
     return c.estado==="Pendiente";
   });
 }
