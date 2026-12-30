@@ -15862,7 +15862,7 @@ function renderPendHistorial(){
         tipo:"sueldo",icon:"👤",color:"var(--am)",
         fecha:pg.fecha_pago||(pg.periodo+"-01"),
         desc:emp?esc(emp.nombre):"Empleado",
-        sub:m&&y?`${MN[parseInt(m)-1]} ${y}`:pg.periodo||"",
+        sub:m&&y?`${_esSAC(pg.periodo)?"Aguinaldo · ":""}${MN[parseInt(m)-1]} ${y}`:pg.periodo||"",
         sociedad:emp?.sociedad||"",
         bruto:monto,neto:monto,
         detalle:emp?.categoria||"",
@@ -17615,7 +17615,7 @@ async function _cierreCargar(soc,mes){
     sb(`comprobantes_compra?sociedad=eq.${soc}&estado=eq.pagado&fecha_pago=gte.${D1}&fecha_pago=lte.${D2}&select=id,proveedor,numero,tipo,total,fecha_pago,medio_pago`).catch(vacio),
     sb(`ordenes_pago?sociedad=eq.${soc}&select=id,comprobante_id`).catch(vacio),
     sb(`cf_empleados?sociedad=eq.${soc}&select=id,nombre,activo`).catch(vacio),
-    sb(`cf_pagos_empleados?periodo=eq.${mes}&select=id,empleado_id,pagado,monto,fecha_pago,comprobante_id`).catch(vacio),
+    sb(`cf_pagos_empleados?periodo=in.(${mes},${mes}-SAC)&select=id,periodo,empleado_id,pagado,monto,fecha_pago,comprobante_id`).catch(vacio),
     sb(`cf_prestamos?sociedad=eq.${soc}&select=id,nombre`).catch(vacio),
     sb(`extractos_bancarios?sociedad=eq.${soc}&periodo_hasta=gte.${D1}&periodo_hasta=lte.${D2}&select=*`).catch(vacio),
     sb(`banco_movimientos?sociedad=eq.${soc}&fecha=gte.${D1}&fecha=lte.${D2}&select=id,fecha,concepto,importe,saldo,conciliado,extracto_id,categoria,asiento_id,match_tipo`).catch(vacio),
@@ -17768,7 +17768,7 @@ function _cierreChecks(d){
   const empIds=new Set(d.emps.map(e=>e.id));
   const pagados=d.pagosEmp.filter(p=>p.pagado&&empIds.has(p.empleado_id));
   const sinAsSueldo=pagados.filter(p=>!sEmp.has(p.id)&&!p.comprobante_id&&(!p.fecha_pago||p.fecha_pago>=d.D1)); // pagos anteriores al mes (ej. 30/06) son del ejercicio anterior // un pago vinculado a una factura se asienta con la factura
-  const sinPagar=d.emps.filter(e=>e.activo&&!pagados.some(p=>p.empleado_id===e.id));
+  const sinPagar=d.emps.filter(e=>e.activo&&!pagados.some(p=>p.empleado_id===e.id&&!_esSAC(p.periodo)));
   const subS=[...lista(sinAsSueldo,p=>`Pago sin asiento: ${d.emps.find(e=>e.id===p.empleado_id)?.nombre||"?"}`),...lista(sinPagar,e=>`Sin pago en el mes: ${e.nombre}`)];
   add("Sueldos y honorarios","👥",(sinAsSueldo.length||sinPagar.length)?"alerta":"ok",
     (sinAsSueldo.length||sinPagar.length)?`${sinAsSueldo.length} pago${sinAsSueldo.length!==1?"s":""} sin asiento · ${sinPagar.length} empleado${sinPagar.length!==1?"s":""} sin pago registrado`:`${pagados.length} pago${pagados.length!==1?"s":""} con asiento, ningún empleado pendiente`,subS);
@@ -19303,7 +19303,7 @@ function renderHistorial(){
       rows.push({
         tipo:"sueldo",
         fecha:pg.fecha_pago||(pg.periodo+"-01"),
-        desc:`Sueldo — ${emp?emp.nombre:"Empleado"}`,
+        desc:`${_esSAC(pg.periodo)?"Aguinaldo":"Sueldo"} — ${emp?emp.nombre:"Empleado"}`,
         sub:`${emp?emp.categoria:""} · ${MN[parseInt(m)-1]} ${y}`,
         monto,
         extra:emp?emp.sociedad:"",
@@ -19402,7 +19402,7 @@ function exportarReporteContable(){
     const monto=pg.monto!=null?parseFloat(pg.monto):(parseFloat(emp?.monto_mensual)||0);
     const [y,m]=(pg.periodo||"").split("-");
     rowsSue.push({
-      "Período":m&&y?`${MN[parseInt(m)-1]} ${y}`:pg.periodo||"",
+      "Período":m&&y?`${_esSAC(pg.periodo)?"Aguinaldo ":""}${MN[parseInt(m)-1]} ${y}`:pg.periodo||"",
       "Fecha pago":pg.fecha_pago||"",
       "Sociedad":emp?.sociedad||"",
       "Nombre":emp?.nombre||"",
@@ -19493,7 +19493,7 @@ function exportarResumen(){
     const emp=cfEmpleados.find(e=>e.id===p.empleado_id);
     const monto=p.monto!=null?parseFloat(p.monto):(emp?parseFloat(emp.monto_mensual)||0:0);
     const [y,m]=p.periodo.split("-");
-    return`<tr><td>👤 Sueldo — ${emp?emp.nombre:""}</td><td>${emp?`${emp.categoria} · ${emp.sociedad}`:""}</td><td style="text-align:right">${fmtM(monto)}</td><td>${MN[parseInt(m)-1]} ${y}</td></tr>`;
+    return`<tr><td>👤 ${_esSAC(p.periodo)?"Aguinaldo":"Sueldo"} — ${emp?emp.nombre:""}</td><td>${emp?`${emp.categoria} · ${emp.sociedad}`:""}</td><td style="text-align:right">${fmtM(monto)}</td><td>${MN[parseInt(m)-1]} ${y}</td></tr>`;
   });
 
   const totalCuotas=cuotas.reduce((s,c)=>s+(parseFloat(c.monto_total)||0),0);
@@ -20789,6 +20789,7 @@ async function renderSueldos(){
                  ${opPend?`<button class="btn sm" style="background:var(--gr);color:#fff;font-size:10px;padding:3px 10px" title="Esta persona tiene una orden de pago pendiente" onclick="abrirPagarOP('${opPend.id}')">💸 Pagar OP ${esc(opPend.numero)}</button>`:""}
                  <button class="btn sm" style="background:var(--pu);color:#fff;font-size:10px;padding:3px 10px" onclick="abrirPagoEmpleado('${emp.id}','${cfSueldosMes}')">Pagar</button>`
             }
+            ${cfPagosEmpleados.filter(x=>x.empleado_id===emp.id&&x.pagado&&x.periodo===_sacPeriodo(today())).map(x=>`<span class="badge bdo" style="font-size:10px;padding:3px 10px">🎁 ${_sueLabel(x.periodo)} ✓</span><button class="btn sm" title="Desmarcar aguinaldo" onclick="desmarcarPagoEmpleado('${emp.id}','${x.periodo}')" style="font-size:10px;padding:2px 8px;color:var(--re)">↩</button>`).join("")||(emp.tipo!=="Variable"?`<button class="btn sm" title="Pagar aguinaldo" onclick="abrirPagoEmpleado('${emp.id}','${_sacPeriodo(today())}')" style="font-size:10px;padding:2px 8px">🎁 Aguinaldo</button>`:"")}
             ${cuitE.length!==11?`<button class="btn sm" title="Registrar un anticipo de sueldo" onclick="abrirAnticipoSueldo('${emp.id}')">💸</button>`:""}
             <button class="btn sm" onclick="openEditEmpleado('${emp.id}')">✎</button>
           </div>
@@ -20873,11 +20874,19 @@ function delEmpleado(){
   });
 }
 
+// Aguinaldo (SAC): se guarda como un período aparte («2026-12-SAC»), así no marca como pagado el sueldo del mes
+const _esSAC=p=>/-SAC$/.test(String(p||""));
+function _sacPeriodo(fecha){const y=+fecha.slice(0,4),m=+fecha.slice(5,7);return m<=3?`${y-1}-12-SAC`:m<=9?`${y}-06-SAC`:`${y}-12-SAC`;}
+function _sueLabel(p){
+  const [y,m]=String(p||"").split("-");
+  if(!(y&&m))return p||"";
+  return `${_esSAC(p)?"Aguinaldo ":""}${MESES_CF[parseInt(m)-1]} ${y}`;
+}
 function abrirPagoEmpleado(empId,periodo){
   const emp=cfEmpleados.find(e=>e.id===empId);if(!emp)return;
   _mpeEmpId=empId;_mpePeriodo=periodo;
-  const mesLabel=`${MESES_CF[parseInt(periodo.slice(5,7))-1]} ${periodo.slice(0,4)}`;
-  document.getElementById("mpe-title").textContent=`Pagar ${emp.nombre} — ${mesLabel}`;
+  const sac=_esSAC(periodo);
+  document.getElementById("mpe-title").textContent=`Pagar ${emp.nombre} — ${_sueLabel(periodo)}`;
   document.getElementById("mpe-resumen").innerHTML=`
     <div style="display:flex;justify-content:space-between;margin-bottom:5px">
       <span style="color:var(--tx3)">Monto mensual</span>
@@ -20892,7 +20901,7 @@ function abrirPagoEmpleado(empId,periodo){
       <span class="badge ${emp.sociedad==="SUDES"?"bpr":"bdo"}" style="font-size:10px">${emp.sociedad}</span>
     </div>`;
   document.getElementById("mpe-fecha").value=today();
-  document.getElementById("mpe-monto").value=emp.monto_mensual!=null?parseFloat(emp.monto_mensual).toFixed(2):"";
+  document.getElementById("mpe-monto").value=emp.monto_mensual!=null?(parseFloat(emp.monto_mensual)/(sac?2:1)).toFixed(2):"";
   document.getElementById("mpe-notas").value="";
   const mpeSel=document.getElementById("mpe-medio");
   const mpeActivos=mediosPago.filter(m=>m.activo&&(m.sociedad==="Ambas"||m.sociedad===emp.sociedad));
@@ -20901,6 +20910,13 @@ function abrirPagoEmpleado(empId,periodo){
   document.getElementById("mpe-fact-wrap").style.display="none";
   openM("modal-pago-empleado");
   setTimeout(()=>document.getElementById("mpe-fecha").focus(),80);
+  if(sac){   // el aguinaldo no se vincula a una factura ni descuenta anticipos
+    _mpeAnt=[];_mpeAntSaldo=0;
+    document.getElementById("mpe-fact").innerHTML="";
+    document.getElementById("mpe-ant-wrap").style.display="none";
+    document.getElementById("mpe-op-btn").style.display="none";
+    return;
+  }
   _mpeCargarFacturas(emp,periodo);
   _mpeCargarAnticipos(emp);
 }
@@ -20931,8 +20947,9 @@ async function confirmarPagoEmpleado(){
     if(emp&&monto>0&&pagoId){
       const soc=emp.sociedad||"SUDES";
       const bancoCod=getBancoCodigoPorMedio(medio||"",soc);
-      const desc=`Sueldo: ${emp.nombre||""} — ${_mpePeriodo||""}`;
-      const lineasS=[{codigo:"5.1.01.001",debe:monto,desc:`Sueldo ${emp.nombre||""}`}];
+      const conc=_esSAC(_mpePeriodo)?"Aguinaldo":"Sueldo";
+      const desc=`${conc}: ${emp.nombre||""} — ${_mpePeriodo||""}`;
+      const lineasS=[{codigo:"5.1.01.001",debe:monto,desc:`${conc} ${emp.nombre||""}`}];
       if(_r2(monto-antApl)>0)lineasS.push({codigo:bancoCod,haber:_r2(monto-antApl),desc:`Pago ${medio||"sueldo"}`});
       if(antApl>0)lineasS.push({codigo:ANT_SUE_CUENTA,haber:antApl,desc:"Anticipo descontado del sueldo"});
       const _adS={fecha,sociedad:soc,tipo:"sueldo",origen:"pago_empleado",origen_id:pagoId,descripcion:desc,lineas:lineasS};
@@ -30415,7 +30432,7 @@ async function backfillAsientos(){
       const soc=emp.sociedad||"SUDES";
       const monto=parseFloat(pago.monto);
       const bancoCod=getBancoCodigoPorMedio(pago.medio_pago||"",soc);
-      await hacer({fecha:pago.fecha_pago||today(),sociedad:soc,tipo:"sueldo",origen:"pago_empleado",origen_id:pago.id,descripcion:`Sueldo: ${emp.nombre||""} — ${pago.periodo||""}`,lineas:[
+      await hacer({fecha:pago.fecha_pago||today(),sociedad:soc,tipo:"sueldo",origen:"pago_empleado",origen_id:pago.id,descripcion:`${_esSAC(pago.periodo)?"Aguinaldo":"Sueldo"}: ${emp.nombre||""} — ${pago.periodo||""}`,lineas:[
         {codigo:"5.1.01.001",debe:monto,desc:`Sueldo ${emp.nombre||""}`},
         {codigo:bancoCod,haber:monto,desc:`Pago ${pago.medio_pago||"sueldo"}`},
       ]},`Sueldo ${emp.nombre||""} — ${pago.periodo||""}`);
