@@ -25312,12 +25312,14 @@ function feAbrirEmitir(){
     <div style="padding:0 20px 20px">
       <div id="fe-amb" style="font-size:12px;margin-bottom:10px"></div>
       <div id="fe-msp" style="display:none;margin-bottom:12px;padding:10px 12px;border:1px solid var(--b2);border-radius:8px">
-        <div style="font-size:11px;font-weight:700;color:var(--tx3);margin-bottom:6px">🏛 HORAS DE SIMULACIÓN — MINISTERIO DE SALUD</div>
+        <div style="font-size:11px;font-weight:700;color:var(--tx3);margin-bottom:6px">🏛 FACTURA AL MINISTERIO DE SALUD</div>
         <div class="fgrid">
-          <div class="fg"><label class="fl">Participantes</label><select class="fi" id="fe-msp-circ" onchange="feMspCambio(true)"><option value="residentes">Médicos residentes</option><option value="especialistas">Profesionales especialistas</option></select></div>
+          <div class="fg"><label class="fl">Detalle</label><select class="fi" id="fe-msp-modo" onchange="feMspCambio(true)"><option value="mes">Proporcional del mes (sin horas)</option><option value="horas">Por horas realizadas</option></select></div>
+          <div class="fg" id="fe-msp-w-imp"><label class="fl">Importe (IVA incluido)</label><input class="fi" id="fe-msp-importe" type="number" step="0.01" min="0" oninput="feMspCambio()"></div>
+          <div class="fg" id="fe-msp-w-circ"><label class="fl">Participantes</label><select class="fi" id="fe-msp-circ" onchange="feMspCambio(true)"><option value="residentes">Médicos residentes</option><option value="especialistas">Profesionales especialistas</option></select></div>
           <div class="fg"><label class="fl">Mes facturado</label><input class="fi" id="fe-msp-mes" type="month" onchange="feMspCambio(true)"></div>
-          <div class="fg"><label class="fl">Horas a facturar</label><input class="fi" id="fe-msp-horas" type="number" step="0.5" min="0" oninput="feMspCambio()"></div>
-          <div class="fg"><label class="fl">Precio por hora (IVA incluido)</label><input class="fi" id="fe-msp-precio" type="number" step="0.01" min="0" oninput="feMspCambio()"></div>
+          <div class="fg" id="fe-msp-w-horas"><label class="fl">Horas a facturar</label><input class="fi" id="fe-msp-horas" type="number" step="0.5" min="0" oninput="feMspCambio()"></div>
+          <div class="fg" id="fe-msp-w-precio"><label class="fl">Precio por hora (IVA incluido)</label><input class="fi" id="fe-msp-precio" type="number" step="0.01" min="0" oninput="feMspCambio()"></div>
         </div>
         <div id="fe-msp-info" style="font-size:11px;color:var(--tx3)"></div>
       </div>
@@ -25387,6 +25389,15 @@ function feMspTexto(o){
   const mes=["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"][m-1]||"";
   return `Correspondiente a la cantidad de ${String(o.horas).replace(".",",")} horas de simulación médica del mes de ${mes} de ${a} (${o.circ==="especialistas"?"profesionales especialistas":"médicos residentes"}). Resolución N° 2173 del Ministerio de Salud Pública de la Provincia de Salta, de fecha 01/12/2026, Expte. N° 244523/25 - código 321. Programa de entrenamiento con simulación: "Contrato de Capacitación, Entrenamiento y Simulación Médica", Resolución N° 2173.`;
 }
+const _feMes=m=>["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"][Number(m.slice(5,7))-1]||"";
+function feMspTextoMes(mes){
+  return `Correspondiente al proporcional del mes de ${_feMes(mes)} de ${mes.slice(0,4)} del Contrato de Capacitación, Entrenamiento y Simulación Médica celebrado entre el Ministerio de Salud Pública de la Provincia de Salta y SUDES S.A.S., para la prestación de un servicio especializado de capacitación y entrenamiento con simulación interactiva médica destinado a médicos residentes y profesionales especialistas dependientes del Ministerio. Aprobado por Resolución N° 2173 del Ministerio de Salud Pública, de fecha 01/12/2026, Expte. N° 244523/25 - código 321, con vigencia de seis meses a partir del 01/12/2026.`;
+}
+// Facturas reales ya autorizadas al Ministerio por el servicio de ese mes (para no repetirlas)
+function feMspPrevias(mes){
+  const cuit=FE_MSP_RECEPTOR.cuit.replace(/\D/g,"");
+  return (typeof feFacturas!=="undefined"?feFacturas:[]).filter(f=>f.sociedad==="SUDES"&&f.ambiente==="produccion"&&f.estado==="autorizada"&&!FE_ES_NC(f.cbte_tipo)&&String(f.receptor_doc_nro)===cuit&&String(f.items?.[0]?.periodo?.desde||"").startsWith(mes));
+}
 // Horas certificadas del mes: asistencia con participación efectiva en prácticas que el instructor certificó
 async function feMspHoras(circ,mes){
   const cls=await sb(`curso_clases?select=id,cursos!inner(linea_negocio,msp_circuito)&certificada_en=not.is.null&fecha=gte.${mes}-01&fecha=lte.${_feUltimoDia(mes)}&cursos.linea_negocio=eq.${encodeURIComponent("MSP / Convenio")}`)||[];
@@ -25399,7 +25410,7 @@ async function feMspHoras(circ,mes){
   return Math.round(h*100)/100;
 }
 async function feFacturarMinisterio(){
-  let per={};try{per=(await sb("msp_periodos?activo=eq.true&select=precio_hora&limit=1"))?.[0]||{};}catch(_){}
+  let per={};try{per=(await sb("msp_periodos?activo=eq.true&select=precio_hora,monto_mes&limit=1"))?.[0]||{};}catch(_){}
   feAbrirEmitir();
   _feMsp={certificadas:0};
   const set=(id,v)=>{document.getElementById(id).value=v;};
@@ -25408,7 +25419,7 @@ async function feFacturarMinisterio(){
   document.getElementById("fe-enviar").checked=false;
   const h=new Date(),ant=new Date(h.getFullYear(),h.getMonth()-1,1);
   let mes=`${ant.getFullYear()}-${String(ant.getMonth()+1).padStart(2,"0")}`;if(mes<"2026-12")mes="2026-12";
-  set("fe-msp-mes",mes);set("fe-msp-circ","residentes");set("fe-msp-precio",per.precio_hora||50000);
+  set("fe-msp-mes",mes);set("fe-msp-modo","mes");set("fe-msp-importe",per.monto_mes||"");set("fe-msp-circ","residentes");set("fe-msp-precio",per.precio_hora||50000);
   const vto=new Date(h.getTime()+30*864e5);
   set("fe-vto",`${vto.getFullYear()}-${String(vto.getMonth()+1).padStart(2,"0")}-${String(vto.getDate()).padStart(2,"0")}`);
   document.getElementById("fe-msp").style.display="";
@@ -25421,23 +25432,31 @@ async function feMspCambio(recargar){
   const v=id=>document.getElementById(id).value;
   const circ=v("fe-msp-circ"),mes=v("fe-msp-mes");if(!mes)return;
   const info=document.getElementById("fe-msp-info");
+  const porHoras=v("fe-msp-modo")==="horas";
+  ["circ","horas","precio"].forEach(k=>{document.getElementById("fe-msp-w-"+k).style.display=porHoras?"":"none";});
+  document.getElementById("fe-msp-w-imp").style.display=porHoras?"none":"";
+  const pedido=_feMsp.pedido=recargar?(_feMsp.pedido||0)+1:(_feMsp.pedido||0);
   if(recargar){
-    const pedido=_feMsp.pedido=(_feMsp.pedido||0)+1;
-    info.textContent="Buscando horas certificadas…";
-    let cert=null;try{cert=await feMspHoras(circ,mes);}catch(_){}
-    if(!_feMsp||_feMsp.pedido!==pedido)return;
-    _feMsp.certificadas=cert;
-    document.getElementById("fe-msp-horas").value=cert||"";
+    if(porHoras){
+      info.textContent="Buscando horas certificadas…";
+      let cert=null;try{cert=await feMspHoras(circ,mes);}catch(_){}
+      if(!_feMsp||_feMsp.pedido!==pedido)return;
+      _feMsp.certificadas=cert;
+      document.getElementById("fe-msp-horas").value=cert||"";
+    }
     document.getElementById("fe-desde").value=`${mes}-01`;
     document.getElementById("fe-hasta").value=_feUltimoDia(mes);
-    document.getElementById("fe-ref").value=`MSP-${mes}-${circ}`;
+    document.getElementById("fe-ref").value=porHoras?`MSP-${mes}-${circ}`:`MSP-${mes}`;
   }
   const horas=parseFloat(v("fe-msp-horas"))||0,precio=parseFloat(v("fe-msp-precio"))||0,cert=_feMsp.certificadas;
-  feItems=[{descripcion:feMspTexto({mes,circ,horas}),neto:horas&&precio?feR2(horas*precio):"",alicuota:-1}];
+  const neto=porHoras?(horas&&precio?feR2(horas*precio):""):(parseFloat(v("fe-msp-importe"))>0?feR2(parseFloat(v("fe-msp-importe"))):"");
+  feItems=[{descripcion:porHoras?feMspTexto({mes,circ,horas}):feMspTextoMes(mes),codigo:"Convenio",neto,alicuota:-1}];
   feRenderItems();
-  info.innerHTML=(cert===null?"No pude leer las horas certificadas en el panel.":`Horas certificadas en el panel: <b>${String(cert).replace(".",",")}</b>.`)
-    +(cert!==null&&horas>cert?` <span style="color:var(--am)">Estás facturando ${String(Math.round((horas-cert)*100)/100).replace(".",",")} h más que las certificadas.</span>`:"")
-    +` Factura exenta. La referencia <b>MSP-${esc(mes)}-${esc(circ)}</b> evita facturar dos veces; si necesitás una segunda factura del mismo mes, cambiala.`;
+  const previas=feMspPrevias(mes);
+  info.innerHTML=(previas.length?`<div style="color:var(--re)">⚠️ Ya hay ${previas.length===1?"una factura autorizada":previas.length+" facturas autorizadas"} al Ministerio por ${_feMes(mes)}: ${previas.map(f=>`${esc(feNum(f))} por ${feM(f.total)}`).join(", ")}.</div>`:"")
+    +(!porHoras?"":(cert===null?"No pude leer las horas certificadas en el panel.":`Horas certificadas en el panel: <b>${String(cert).replace(".",",")}</b>.`)
+      +(cert!==null&&horas>cert?` <span style="color:var(--am)">Estás facturando ${String(Math.round((horas-cert)*100)/100).replace(".",",")} h más que las certificadas.</span>`:""))
+    +` Factura exenta. Referencia <b>${esc(v("fe-ref"))}</b>.`;
 }
 // Actividades (CLAE) de cada sociedad para informar en el comprobante
 let _feActs=null;
@@ -26355,7 +26374,7 @@ async function feEmitir(){
   const emailCli=v("fe-email"),enviar=document.getElementById("fe-enviar").checked;
   if(enviar&&emailCli&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailCli)){toast("El email del cliente no es válido","err");return;}
   const prod=cfg.ambiente==="produccion";
-  if(!confirm(`¿Emitir ${FE_TIPOS[tipo]} por ${feM(t.total)} a ${v("fe-nombre")}?\n\n`+(body.servicio_desde?`Servicio del ${feFechaAR(body.servicio_desde)} al ${feFechaAR(body.servicio_hasta)} · vence el ${feFechaAR(body.vto_pago)}\n\n`:"")+(prod?"ESTÁS EN PRODUCCIÓN: el comprobante tiene validez fiscal y no se puede borrar (solo se anula con una nota de crédito).":"Ambiente de PRUEBA: el comprobante no tiene validez fiscal.")))return;
+  if(!confirm(`¿Emitir ${FE_TIPOS[tipo]} por ${feM(t.total)} a ${v("fe-nombre")}?\n\n`+(cuit===FE_MSP_RECEPTOR.cuit.replace(/\D/g,"")&&body.servicio_desde&&!FE_ES_NC(tipo)&&feMspPrevias(body.servicio_desde.slice(0,7)).length?"⚠️ YA HAY una factura autorizada al Ministerio por ese mes.\n\n":"")+(body.servicio_desde?`Servicio del ${feFechaAR(body.servicio_desde)} al ${feFechaAR(body.servicio_hasta)} · vence el ${feFechaAR(body.vto_pago)}\n\n`:"")+(prod?"ESTÁS EN PRODUCCIÓN: el comprobante tiene validez fiscal y no se puede borrar (solo se anula con una nota de crédito).":"Ambiente de PRUEBA: el comprobante no tiene validez fiscal.")))return;
   if(prod)body.confirmar_produccion=true;
   // Antes de emitir se comprueba que la función de ARCA publicada sepa informar la actividad y que ARCA la admita
   if(act){
