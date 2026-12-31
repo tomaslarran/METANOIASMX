@@ -25329,6 +25329,7 @@ function feAbrirEmitir(){
       <div class="fgrid">
         <div class="fg"><label class="fl">Concepto</label><select class="fi" id="fe-concepto" onchange="feConceptoCambio()"><option value="2">Servicios</option><option value="1">Productos</option><option value="3">Productos y servicios</option></select></div>
         <div class="fg"><label class="fl">Referencia (opcional)</label><input class="fi" id="fe-ref" placeholder="Ej: id del pago · evita facturar dos veces"></div>
+        <div class="fg"><label class="fl">Actividad de ARCA</label><select class="fi" id="fe-act"></select></div>
       </div>
       <div class="fgrid" id="fe-serv">
         <div class="fg"><label class="fl">Servicio desde</label><input class="fi" id="fe-desde" type="date"></div>
@@ -25365,6 +25366,7 @@ function feAbrirEmitir(){
   document.getElementById("fe-fecha").value=today();
   ["fe-ref","fe-cuit","fe-nombre","fe-email","fe-cli-q","fe-asoc-pv","fe-asoc-nro","fe-asoc-fecha","fe-desde","fe-hasta","fe-vto"].forEach(id=>{document.getElementById(id).value="";});
   document.getElementById("fe-msp").style.display="none";document.getElementById("fe-serv").style.display="";_feMsp=null;
+  document.getElementById("fe-act").innerHTML="";
   document.getElementById("fe-enviar").checked=true;
   document.getElementById("fe-tipo").value="1";document.getElementById("fe-concepto").value="2";
   const cf=document.getElementById("fe-cf");cf.checked=false;
@@ -25410,6 +25412,7 @@ async function feFacturarMinisterio(){
   const vto=new Date(h.getTime()+30*864e5);
   set("fe-vto",`${vto.getFullYear()}-${String(vto.getMonth()+1).padStart(2,"0")}-${String(vto.getDate()).padStart(2,"0")}`);
   document.getElementById("fe-msp").style.display="";
+  await feActRefrescar("854990");
   await feMspCambio(true);
 }
 // recargar=true: cambió el mes o los participantes, se vuelven a proponer las horas certificadas
@@ -25436,7 +25439,16 @@ async function feMspCambio(recargar){
     +(cert!==null&&horas>cert?` <span style="color:var(--am)">Estás facturando ${String(Math.round((horas-cert)*100)/100).replace(".",",")} h más que las certificadas.</span>`:"")
     +` Factura exenta. La referencia <b>MSP-${esc(mes)}-${esc(circ)}</b> evita facturar dos veces; si necesitás una segunda factura del mismo mes, cambiala.`;
 }
-function feSocCambio(){setTimeout(feAsocRefrescar,0);
+// Actividades (CLAE) de cada sociedad para informar en el comprobante
+let _feActs=null;
+async function feActRefrescar(preferida){
+  const sel=document.getElementById("fe-act");if(!sel)return;
+  if(!_feActs){try{_feActs=await sb("actividades_arca?activa=eq.true&select=sociedad,codigo,descripcion,principal&order=principal.desc,codigo.asc")||[];}catch(_){_feActs=null;}}
+  const soc=document.getElementById("fe-soc").value,prev=preferida!==undefined?preferida:sel.value;
+  sel.innerHTML=`<option value="">No informar</option>`+(_feActs||[]).filter(a=>a.sociedad===soc).map(a=>`<option value="${esc(a.codigo)}">${esc(a.codigo)} · ${esc(a.descripcion)}</option>`).join("");
+  sel.value=[...sel.options].some(o=>o.value===prev)?prev:"";
+}
+function feSocCambio(){setTimeout(feAsocRefrescar,0);setTimeout(feActRefrescar,0);
   const c=feConfig.find(x=>x.sociedad===document.getElementById("fe-soc").value);
   const a=document.getElementById("fe-amb");
   a.innerHTML=!c?`<span style="color:var(--re)">⚠️ Esta sociedad no tiene configuración ARCA.</span>`:!c.activo?`<span style="color:var(--re)">⚠️ La facturación electrónica de ${esc(c.sociedad)} está desactivada.</span>`:
@@ -26335,11 +26347,23 @@ async function feEmitir(){
     if(!pv||!nro){toast("Indicá el comprobante que se anula (punto de venta y número)","err");return;}
     body.comprobante_asociado={tipo:Number(v("fe-asoc-tipo")),pto_vta:pv,numero:nro,fecha:v("fe-asoc-fecha")||undefined};
   }
+  const act=v("fe-act");
+  if(act){
+    body.actividad=act;
+    items[0].actividad={codigo:act,descripcion:(_feActs||[]).find(a=>a.sociedad===soc&&a.codigo===act)?.descripcion||""};   // para el PDF
+  }
   const emailCli=v("fe-email"),enviar=document.getElementById("fe-enviar").checked;
   if(enviar&&emailCli&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailCli)){toast("El email del cliente no es válido","err");return;}
   const prod=cfg.ambiente==="produccion";
   if(!confirm(`¿Emitir ${FE_TIPOS[tipo]} por ${feM(t.total)} a ${v("fe-nombre")}?\n\n`+(body.servicio_desde?`Servicio del ${feFechaAR(body.servicio_desde)} al ${feFechaAR(body.servicio_hasta)} · vence el ${feFechaAR(body.vto_pago)}\n\n`:"")+(prod?"ESTÁS EN PRODUCCIÓN: el comprobante tiene validez fiscal y no se puede borrar (solo se anula con una nota de crédito).":"Ambiente de PRUEBA: el comprobante no tiene validez fiscal.")))return;
   if(prod)body.confirmar_produccion=true;
+  // Antes de emitir se comprueba que la función de ARCA publicada sepa informar la actividad y que ARCA la admita
+  if(act){
+    let admitidas=null,motivo="";
+    try{const r=await fetchEdge("arca-facturacion",{action:"actividades",sociedad:soc});const j=await r.json().catch(()=>({}));if(!r.ok||j.error)motivo=j.error||("HTTP "+r.status);else admitidas=j.actividades||[];}catch(e){motivo=e.message;}
+    if(!admitidas){toast(/desconocida/i.test(motivo)?"Falta redeployar arca-facturacion en Supabase para informar la actividad. No se emitió nada.":"No pude consultar las actividades en ARCA: "+motivo+". No se emitió nada.","err");return;}
+    if(!admitidas.some(a=>String(a.id)===act)){toast(`ARCA no admite la actividad ${act} para ${soc}. Admite: ${admitidas.map(a=>a.id).join(", ")||"ninguna"}. No se emitió nada.`,"err");return;}
+  }
   const btn=document.getElementById("fe-btn");btn.disabled=true;btn.textContent="Emitiendo...";
   try{
     const res=await fetchEdge("arca-facturacion",body);
@@ -26617,6 +26641,8 @@ async function feGenerarPDF(f){
   if(nc&&f.comprobante_asociado){doc.setFont("helvetica","italic");doc.setFontSize(8.5);doc.text(`Comprobante asociado: ${FE_TIPOS[f.comprobante_asociado.tipo]||""} ${String(f.comprobante_asociado.pto_vta||"").padStart(4,"0")}-${String(f.comprobante_asociado.numero||"").padStart(8,"0")}`,L,y);y+=5;}
   const per=Array.isArray(f.items)&&f.items[0]?.periodo;
   if(per){doc.setFont("helvetica","normal");doc.setFontSize(8.5);doc.text(`Período facturado: desde ${feFechaAR(per.desde)} hasta ${feFechaAR(per.hasta)}     Vencimiento para el pago: ${feFechaAR(per.vto)}`,L,y);y+=5;}
+  const actv=Array.isArray(f.items)&&f.items[0]?.actividad;
+  if(actv){doc.setFont("helvetica","normal");doc.setFontSize(8.5);doc.text(`Actividad: ${actv.codigo} - ${actv.descripcion}`,L,y,{maxWidth:R-L});y+=5;}
   // Ítems
   const items=Array.isArray(f.items)&&f.items.length?f.items:(Array.isArray(f.alicuotas)?f.alicuotas.map(a=>({descripcion:"Servicios",neto:a.BaseImp,alicuota:a.pct})):[]);
   doc.setFillColor(235,235,240);doc.rect(L,y,R-L,7,"F");doc.setFont("helvetica","bold");doc.setFontSize(8.5);

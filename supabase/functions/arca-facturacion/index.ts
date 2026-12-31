@@ -189,6 +189,7 @@ interface Entrada {
   importes?: { neto: number; iva?: number; exento?: number; no_gravado?: number; alicuota?: number };
   servicio_desde?: string; servicio_hasta?: string; vto_pago?: string;
   moneda?: string; cotizacion?: number; referencia?: string; origen?: string;
+  actividad?: string;                                                              // código de actividad (CLAE) a informar en el comprobante
   comprobante_asociado?: { tipo: number; pto_vta?: number; numero: number; fecha?: string };   // obligatorio en notas de crédito/débito
 }
 
@@ -228,12 +229,13 @@ function xmlComprobante(cfg: Cfg, e: Entrada, numero: number, fecha: string, im:
     ? `<ar:CbtesAsoc><ar:CbteAsoc><ar:Tipo>${e.comprobante_asociado.tipo}</ar:Tipo><ar:PtoVta>${e.comprobante_asociado.pto_vta ?? cfg.pto_vta}</ar:PtoVta><ar:Nro>${e.comprobante_asociado.numero}</ar:Nro><ar:Cuit>${cfg.cuit}</ar:Cuit>${e.comprobante_asociado.fecha ? `<ar:CbteFch>${yyyymmdd(e.comprobante_asociado.fecha)}</ar:CbteFch>` : ""}</ar:CbteAsoc></ar:CbtesAsoc>` : "";
   const iva = im.alic.length
     ? `<ar:Iva>${im.alic.map((a) => `<ar:AlicIva><ar:Id>${a.Id}</ar:Id><ar:BaseImp>${a.BaseImp.toFixed(2)}</ar:BaseImp><ar:Importe>${a.Importe.toFixed(2)}</ar:Importe></ar:AlicIva>`).join("")}</ar:Iva>` : "";
+  const act = e.actividad ? `<ar:Actividades><ar:Actividad><ar:Id>${soloDigitos(e.actividad)}</ar:Id></ar:Actividad></ar:Actividades>` : "";   // va al final del pedido
   return `<ar:FECAEDetRequest><ar:Concepto>${concepto}</ar:Concepto><ar:DocTipo>${docTipo}</ar:DocTipo><ar:DocNro>${docNro}</ar:DocNro>` +
     `<ar:CbteDesde>${numero}</ar:CbteDesde><ar:CbteHasta>${numero}</ar:CbteHasta><ar:CbteFch>${yyyymmdd(fecha)}</ar:CbteFch>` +
     `<ar:ImpTotal>${im.total.toFixed(2)}</ar:ImpTotal><ar:ImpTotConc>${im.noGrav.toFixed(2)}</ar:ImpTotConc><ar:ImpNeto>${im.neto.toFixed(2)}</ar:ImpNeto>` +
     `<ar:ImpOpEx>${im.exento.toFixed(2)}</ar:ImpOpEx><ar:ImpTrib>0.00</ar:ImpTrib><ar:ImpIVA>${im.iva.toFixed(2)}</ar:ImpIVA>${servicio}` +
     `<ar:MonId>${e.moneda ?? "PES"}</ar:MonId><ar:MonCotiz>${(e.cotizacion ?? 1).toFixed(6)}</ar:MonCotiz>` +
-    `<ar:CondicionIVAReceptorId>${e.receptor.cond_iva_id}</ar:CondicionIVAReceptorId>${asoc}${iva}</ar:FECAEDetRequest>`;
+    `<ar:CondicionIVAReceptorId>${e.receptor.cond_iva_id}</ar:CondicionIVAReceptorId>${asoc}${iva}${act}</ar:FECAEDetRequest>`;
 }
 
 // Datos del QR que exige ARCA en el PDF de la factura (https://www.afip.gob.ar/fe/qr/especificaciones.asp)
@@ -355,6 +357,13 @@ serve(async (req) => {
       case "consultar": {
         const auth = await tokenValido(supabase, cfg);
         return resp(await consultarComprobante(cfg, auth, Number(body.cbte_tipo), Number(body.cbte_numero)));
+      }
+      // Actividades que ARCA admite informar para este CUIT
+      case "actividades": {
+        const auth = await tokenValido(supabase, cfg);
+        const xml = await wsfe(cfg, "FEParamGetActividades", authXml(cfg, auth));
+        if (tags(xml, "Err").length) throw new Error("ARCA: " + erroresDe(xml).map((x) => `${x.codigo} ${x.mensaje}`).join(" | "));
+        return resp({ actividades: tags(xml, "ActividadesTipo").map((t) => ({ id: tag(t, "Id"), descripcion: unesc(tag(t, "Desc") ?? "") })) });
       }
       case "emitir": {
         if (cfg.ambiente === "produccion" && body.confirmar_produccion !== true && !cronOk) return resp({ error: "Estás en PRODUCCIÓN: falta confirmar_produccion" }, 400);
