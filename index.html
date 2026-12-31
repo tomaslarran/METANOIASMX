@@ -26593,9 +26593,22 @@ function feVerDetalle(id){
     ${f.referencia?`<div><b>Referencia:</b> ${esc(f.referencia)}</div>`:""}
     ${f.comprobante_asociado?`<div><b>Comprobante asociado:</b> ${esc(FE_TIPOS[f.comprobante_asociado.tipo]||"")} ${esc(String(f.comprobante_asociado.pto_vta||"").padStart(4,"0"))}-${esc(String(f.comprobante_asociado.numero||"").padStart(8,"0"))}</div>`:""}
     <div style="margin-top:8px"><b>Mensajes de ARCA:</b>${obs.length?`<ul style="margin:4px 0 0 18px">${obs.map(o=>`<li>${esc(o.codigo||"")} ${esc(o.mensaje||"")}</li>`).join("")}</ul>`:" ninguno"}</div>
+    ${Array.isArray(f.items)&&f.items.length?`<div style="margin-top:10px"><b>Detalle que se imprime en el PDF</b>
+      ${f.items.map((it,i)=>`<textarea class="fi" id="fe-det-item-${i}" rows="5" style="width:100%;margin-top:4px;resize:vertical">${esc(it.descripcion||"")}</textarea>`).join("")}
+      <div style="font-size:11px;color:var(--tx3)">El detalle no se informa a ARCA: cambiarlo no modifica el importe, el receptor ni el CAE. Si ya mandaste el PDF, avisá que el nuevo lo reemplaza.</div>
+      <button class="btn sm" style="margin-top:6px" onclick="feGuardarDetalle('${f.id}')">Guardar y descargar PDF</button></div>`:""}
     ${f.estado==="pendiente"?`<div style="margin-top:8px;color:var(--am,#F59E0B)">Quedó pendiente: no se sabe si ARCA llegó a autorizarla. Volvé a emitir con la misma referencia y el sistema consulta a ARCA antes de pedir otro número.</div>`:""}
   </div></div>`;
   openM("modal-fe-det");
+}
+
+async function feGuardarDetalle(id){
+  const f=feFacturas.find(x=>x.id===id);if(!f)return;
+  const items=f.items.map((it,i)=>({...it,descripcion:(document.getElementById("fe-det-item-"+i)?.value||"").trim()||it.descripcion}));
+  try{
+    await sb(`facturas_emitidas?id=eq.${id}`,{method:"PATCH",body:JSON.stringify({items,updated_at:new Date().toISOString()})});
+    f.items=items;closeM("modal-fe-det");toast("✓ Detalle actualizado","ok");feDescargarPDF(id,f);
+  }catch(e){toast("No se pudo guardar el detalle: "+String(e.message||e).slice(0,160),"err");}
 }
 
 // ── PDF con QR ──
