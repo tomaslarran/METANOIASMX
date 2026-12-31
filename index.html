@@ -1780,7 +1780,7 @@ mark.hl{background:rgba(124,58,237,.3);color:#C4B5FD;border-radius:2px;padding:0
 <div id="pg-facturas" style="display:none">
   <div class="pg-header">
     <div><div class="pg-title">Facturas emitidas</div><div class="pg-title-sub">Facturación electrónica ARCA — comprobantes de venta con CAE</div></div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" onclick="feContabilizarPendientes()" title="Genera el asiento de devengado de las ventas reales que todavía no lo tienen">🧮 Contabilizar ventas</button><button class="btn sec" onclick="feImpAbrir()">📥 Importar emitidas de ARCA</button><button class="btn sec" onclick="feProbarConexion()">🔌 Probar conexión ARCA</button><button class="btn pri" onclick="feAbrirEmitir()">+ Emitir factura</button></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" onclick="feFacturarMinisterio()" title="Factura B exenta al Ministerio de Salud por las horas de simulación del mes">🏛 Facturar al Ministerio</button><button class="btn sec" onclick="feContabilizarPendientes()" title="Genera el asiento de devengado de las ventas reales que todavía no lo tienen">🧮 Contabilizar ventas</button><button class="btn sec" onclick="feImpAbrir()">📥 Importar emitidas de ARCA</button><button class="btn sec" onclick="feProbarConexion()">🔌 Probar conexión ARCA</button><button class="btn pri" onclick="feAbrirEmitir()">+ Emitir factura</button></div>
   </div>
   <div class="fbar" style="margin-bottom:12px"><button class="fb on" id="fv-facturas" onclick="feSetVista('facturas')">🧾 Facturas emitidas</button><button class="fb" id="fv-recibos" onclick="feSetVista('recibos')">📄 Recibos de cobro</button></div>
   <div id="fe-banner"></div>
@@ -25311,14 +25311,29 @@ function feAbrirEmitir(){
     d.innerHTML=`<div class="modal" style="max-width:660px"><div class="mt"><span>🧾 Emitir factura electrónica</span><button class="mt-close" onclick="closeM('modal-fe-emitir')">✕</button></div>
     <div style="padding:0 20px 20px">
       <div id="fe-amb" style="font-size:12px;margin-bottom:10px"></div>
+      <div id="fe-msp" style="display:none;margin-bottom:12px;padding:10px 12px;border:1px solid var(--b2);border-radius:8px">
+        <div style="font-size:11px;font-weight:700;color:var(--tx3);margin-bottom:6px">🏛 HORAS DE SIMULACIÓN — MINISTERIO DE SALUD</div>
+        <div class="fgrid">
+          <div class="fg"><label class="fl">Participantes</label><select class="fi" id="fe-msp-circ" onchange="feMspCambio(true)"><option value="residentes">Médicos residentes</option><option value="especialistas">Profesionales especialistas</option></select></div>
+          <div class="fg"><label class="fl">Mes facturado</label><input class="fi" id="fe-msp-mes" type="month" onchange="feMspCambio(true)"></div>
+          <div class="fg"><label class="fl">Horas a facturar</label><input class="fi" id="fe-msp-horas" type="number" step="0.5" min="0" oninput="feMspCambio()"></div>
+          <div class="fg"><label class="fl">Precio por hora (IVA incluido)</label><input class="fi" id="fe-msp-precio" type="number" step="0.01" min="0" oninput="feMspCambio()"></div>
+        </div>
+        <div id="fe-msp-info" style="font-size:11px;color:var(--tx3)"></div>
+      </div>
       <div class="fgrid">
         <div class="fg"><label class="fl">Sociedad *</label><select class="fi" id="fe-soc" onchange="feSocCambio()"><option value="SUDES">SUDES</option><option value="POINTERS">POINTERS</option></select></div>
         <div class="fg"><label class="fl">Comprobante *</label><select class="fi" id="fe-tipo" onchange="feTipoCambio()"><option value="1">Factura A</option><option value="6">Factura B</option><option value="3">Nota de Crédito A</option><option value="8">Nota de Crédito B</option></select></div>
         <div class="fg"><label class="fl">Fecha *</label><input class="fi" id="fe-fecha" type="date"></div>
       </div>
       <div class="fgrid">
-        <div class="fg"><label class="fl">Concepto</label><select class="fi" id="fe-concepto"><option value="2">Servicios</option><option value="1">Productos</option><option value="3">Productos y servicios</option></select></div>
+        <div class="fg"><label class="fl">Concepto</label><select class="fi" id="fe-concepto" onchange="feConceptoCambio()"><option value="2">Servicios</option><option value="1">Productos</option><option value="3">Productos y servicios</option></select></div>
         <div class="fg"><label class="fl">Referencia (opcional)</label><input class="fi" id="fe-ref" placeholder="Ej: id del pago · evita facturar dos veces"></div>
+      </div>
+      <div class="fgrid" id="fe-serv">
+        <div class="fg"><label class="fl">Servicio desde</label><input class="fi" id="fe-desde" type="date"></div>
+        <div class="fg"><label class="fl">Servicio hasta</label><input class="fi" id="fe-hasta" type="date"></div>
+        <div class="fg"><label class="fl">Vencimiento del pago</label><input class="fi" id="fe-vto" type="date" title="Si queda vacío se usa la fecha de la factura"></div>
       </div>
       <div style="font-size:11px;font-weight:700;color:var(--tx3);text-transform:uppercase;letter-spacing:.6px;margin:10px 0 6px">Receptor</div>
       <div class="fg" style="margin-bottom:8px"><label class="fl">Buscar cliente ya cargado (nombre o CUIT)</label><input class="fi" id="fe-cli-q" list="fe-dl-cli" autocomplete="off" placeholder="Empezá a escribir y elegí de la lista" oninput="feElegirCliente(this.value)"><datalist id="fe-dl-cli"></datalist></div>
@@ -25348,7 +25363,8 @@ function feAbrirEmitir(){
     document.body.appendChild(d);
   }
   document.getElementById("fe-fecha").value=today();
-  ["fe-ref","fe-cuit","fe-nombre","fe-email","fe-cli-q","fe-asoc-pv","fe-asoc-nro","fe-asoc-fecha"].forEach(id=>{document.getElementById(id).value="";});
+  ["fe-ref","fe-cuit","fe-nombre","fe-email","fe-cli-q","fe-asoc-pv","fe-asoc-nro","fe-asoc-fecha","fe-desde","fe-hasta","fe-vto"].forEach(id=>{document.getElementById(id).value="";});
+  document.getElementById("fe-msp").style.display="none";document.getElementById("fe-serv").style.display="";_feMsp=null;
   document.getElementById("fe-enviar").checked=true;
   document.getElementById("fe-tipo").value="1";document.getElementById("fe-concepto").value="2";
   const cf=document.getElementById("fe-cf");cf.checked=false;
@@ -25358,6 +25374,67 @@ function feAbrirEmitir(){
   openM("modal-fe-emitir");
   feCargarListas();
   feAsocRefrescar();
+}
+// ── Factura al Ministerio de Salud por horas de simulación (Resolución N° 2173) ──
+let _feMsp=null;
+const FE_MSP_RECEPTOR={cuit:"30-99926315-8",nombre:"MINISTERIO DE SALUD PUBLICA DE LA PROVINCIA DE SALTA",cond:4};
+function feConceptoCambio(){document.getElementById("fe-serv").style.display=document.getElementById("fe-concepto").value==="1"?"none":"";}
+const _feUltimoDia=m=>{const [a,b]=m.split("-").map(Number);return `${m}-${String(new Date(a,b,0).getDate()).padStart(2,"0")}`;};
+function feMspTexto(o){
+  const [a,m]=o.mes.split("-").map(Number);
+  const mes=["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"][m-1]||"";
+  return `Correspondiente a la cantidad de ${String(o.horas).replace(".",",")} horas de simulación médica del mes de ${mes} de ${a} (${o.circ==="especialistas"?"profesionales especialistas":"médicos residentes"}). Resolución N° 2173 del Ministerio de Salud Pública de la Provincia de Salta, de fecha 01/12/2026, Expte. N° 244523/25 - código 321. Programa de entrenamiento con simulación: "Contrato de Capacitación, Entrenamiento y Simulación Médica", Resolución N° 2173.`;
+}
+// Horas certificadas del mes: asistencia con participación efectiva en prácticas que el instructor certificó
+async function feMspHoras(circ,mes){
+  const cls=await sb(`curso_clases?select=id,cursos!inner(linea_negocio,msp_circuito)&certificada_en=not.is.null&fecha=gte.${mes}-01&fecha=lte.${_feUltimoDia(mes)}&cursos.linea_negocio=eq.${encodeURIComponent("MSP / Convenio")}`)||[];
+  const ids=cls.filter(c=>(c.cursos.msp_circuito||"residentes")===circ).map(c=>c.id);
+  let h=0;
+  for(let i=0;i<ids.length;i+=80){
+    const a=await sb(`clase_asistencia?select=horas_efectivas,presente,participacion_efectiva&clase_id=in.(${ids.slice(i,i+80).join(",")})&limit=5000`)||[];
+    h+=a.reduce((t,x)=>t+_mspCuentaHoras(x),0);
+  }
+  return Math.round(h*100)/100;
+}
+async function feFacturarMinisterio(){
+  let per={};try{per=(await sb("msp_periodos?activo=eq.true&select=precio_hora&limit=1"))?.[0]||{};}catch(_){}
+  feAbrirEmitir();
+  _feMsp={certificadas:0};
+  const set=(id,v)=>{document.getElementById(id).value=v;};
+  set("fe-soc","SUDES");set("fe-tipo","6");feTipoCambio();feSocCambio();
+  set("fe-cuit",FE_MSP_RECEPTOR.cuit);set("fe-nombre",FE_MSP_RECEPTOR.nombre);set("fe-cond",String(FE_MSP_RECEPTOR.cond));
+  document.getElementById("fe-enviar").checked=false;
+  const h=new Date(),ant=new Date(h.getFullYear(),h.getMonth()-1,1);
+  let mes=`${ant.getFullYear()}-${String(ant.getMonth()+1).padStart(2,"0")}`;if(mes<"2026-12")mes="2026-12";
+  set("fe-msp-mes",mes);set("fe-msp-circ","residentes");set("fe-msp-precio",per.precio_hora||50000);
+  const vto=new Date(h.getTime()+30*864e5);
+  set("fe-vto",`${vto.getFullYear()}-${String(vto.getMonth()+1).padStart(2,"0")}-${String(vto.getDate()).padStart(2,"0")}`);
+  document.getElementById("fe-msp").style.display="";
+  await feMspCambio(true);
+}
+// recargar=true: cambió el mes o los participantes, se vuelven a proponer las horas certificadas
+async function feMspCambio(recargar){
+  if(!_feMsp)return;
+  const v=id=>document.getElementById(id).value;
+  const circ=v("fe-msp-circ"),mes=v("fe-msp-mes");if(!mes)return;
+  const info=document.getElementById("fe-msp-info");
+  if(recargar){
+    const pedido=_feMsp.pedido=(_feMsp.pedido||0)+1;
+    info.textContent="Buscando horas certificadas…";
+    let cert=null;try{cert=await feMspHoras(circ,mes);}catch(_){}
+    if(!_feMsp||_feMsp.pedido!==pedido)return;
+    _feMsp.certificadas=cert;
+    document.getElementById("fe-msp-horas").value=cert||"";
+    document.getElementById("fe-desde").value=`${mes}-01`;
+    document.getElementById("fe-hasta").value=_feUltimoDia(mes);
+    document.getElementById("fe-ref").value=`MSP-${mes}-${circ}`;
+  }
+  const horas=parseFloat(v("fe-msp-horas"))||0,precio=parseFloat(v("fe-msp-precio"))||0,cert=_feMsp.certificadas;
+  feItems=[{descripcion:feMspTexto({mes,circ,horas}),neto:horas&&precio?feR2(horas*precio):"",alicuota:-1}];
+  feRenderItems();
+  info.innerHTML=(cert===null?"No pude leer las horas certificadas en el panel.":`Horas certificadas en el panel: <b>${String(cert).replace(".",",")}</b>.`)
+    +(cert!==null&&horas>cert?` <span style="color:var(--am)">Estás facturando ${String(Math.round((horas-cert)*100)/100).replace(".",",")} h más que las certificadas.</span>`:"")
+    +` Factura exenta. La referencia <b>MSP-${esc(mes)}-${esc(circ)}</b> evita facturar dos veces; si necesitás una segunda factura del mismo mes, cambiala.`;
 }
 function feSocCambio(){setTimeout(feAsocRefrescar,0);
   const c=feConfig.find(x=>x.sociedad===document.getElementById("fe-soc").value);
@@ -26245,6 +26322,13 @@ async function feEmitir(){
   const t=feTotales();
   const body={action:"emitir",sociedad:soc,cbte_tipo:tipo,fecha:v("fe-fecha"),concepto:Number(v("fe-concepto")),origen:"panel",
     receptor:cf?{doc_tipo:99,doc_nro:"0",nombre:v("fe-nombre"),cond_iva_id:5}:{doc_tipo:80,doc_nro:cuit,nombre:v("fe-nombre"),cond_iva_id:Number(v("fe-cond"))},items};
+  if(body.concepto!==1){
+    const desde=v("fe-desde")||body.fecha,hasta=v("fe-hasta")||desde,vto=v("fe-vto")||body.fecha;
+    if(hasta<desde){toast("El período del servicio termina antes de empezar","err");return;}
+    if(vto<body.fecha){toast("El vencimiento del pago no puede ser anterior a la fecha de la factura","err");return;}
+    body.servicio_desde=desde;body.servicio_hasta=hasta;body.vto_pago=vto;
+    items[0].periodo={desde,hasta,vto};   // queda guardado con la factura para imprimirlo en el PDF
+  }
   if(v("fe-ref"))body.referencia=v("fe-ref");
   if(FE_ES_NC(tipo)){
     const pv=Number(v("fe-asoc-pv")),nro=Number(v("fe-asoc-nro"));
@@ -26254,7 +26338,7 @@ async function feEmitir(){
   const emailCli=v("fe-email"),enviar=document.getElementById("fe-enviar").checked;
   if(enviar&&emailCli&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailCli)){toast("El email del cliente no es válido","err");return;}
   const prod=cfg.ambiente==="produccion";
-  if(!confirm(`¿Emitir ${FE_TIPOS[tipo]} por ${feM(t.total)} a ${v("fe-nombre")}?\n\n`+(prod?"ESTÁS EN PRODUCCIÓN: el comprobante tiene validez fiscal y no se puede borrar (solo se anula con una nota de crédito).":"Ambiente de PRUEBA: el comprobante no tiene validez fiscal.")))return;
+  if(!confirm(`¿Emitir ${FE_TIPOS[tipo]} por ${feM(t.total)} a ${v("fe-nombre")}?\n\n`+(body.servicio_desde?`Servicio del ${feFechaAR(body.servicio_desde)} al ${feFechaAR(body.servicio_hasta)} · vence el ${feFechaAR(body.vto_pago)}\n\n`:"")+(prod?"ESTÁS EN PRODUCCIÓN: el comprobante tiene validez fiscal y no se puede borrar (solo se anula con una nota de crédito).":"Ambiente de PRUEBA: el comprobante no tiene validez fiscal.")))return;
   if(prod)body.confirmar_produccion=true;
   const btn=document.getElementById("fe-btn");btn.disabled=true;btn.textContent="Emitiendo...";
   try{
@@ -26531,6 +26615,8 @@ async function feGenerarPDF(f){
   doc.setFont("helvetica","bold");doc.text("Condición frente al IVA:",105,59);doc.setFont("helvetica","normal");doc.text(FE_COND_IVA[f.receptor_cond_iva_id]||"",142,59,{maxWidth:54});
   let y=76;
   if(nc&&f.comprobante_asociado){doc.setFont("helvetica","italic");doc.setFontSize(8.5);doc.text(`Comprobante asociado: ${FE_TIPOS[f.comprobante_asociado.tipo]||""} ${String(f.comprobante_asociado.pto_vta||"").padStart(4,"0")}-${String(f.comprobante_asociado.numero||"").padStart(8,"0")}`,L,y);y+=5;}
+  const per=Array.isArray(f.items)&&f.items[0]?.periodo;
+  if(per){doc.setFont("helvetica","normal");doc.setFontSize(8.5);doc.text(`Período facturado: desde ${feFechaAR(per.desde)} hasta ${feFechaAR(per.hasta)}     Vencimiento para el pago: ${feFechaAR(per.vto)}`,L,y);y+=5;}
   // Ítems
   const items=Array.isArray(f.items)&&f.items.length?f.items:(Array.isArray(f.alicuotas)?f.alicuotas.map(a=>({descripcion:"Servicios",neto:a.BaseImp,alicuota:a.pct})):[]);
   doc.setFillColor(235,235,240);doc.rect(L,y,R-L,7,"F");doc.setFont("helvetica","bold");doc.setFontSize(8.5);
